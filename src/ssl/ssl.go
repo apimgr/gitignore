@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"log"
 	"math/big"
@@ -451,7 +452,7 @@ func loadOrCreateAccountKey(path string) (crypto.Signer, error) {
 	return key, nil
 }
 
-func writePrivateFile(path string, data []byte, mode os.FileMode) error {
+func writePrivateFile(path string, data []byte, mode os.FileMode) (returnErr error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -459,23 +460,37 @@ func writePrivateFile(path string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	temporaryName := tmp.Name()
+	closed, renamed := false, false
+	defer func() {
+		if !closed {
+			returnErr = errors.Join(returnErr, tmp.Close())
+		}
+		if !renamed {
+			if err := os.Remove(temporaryName); err != nil && !errors.Is(err, os.ErrNotExist) {
+				returnErr = errors.Join(returnErr, err)
+			}
+		}
+	}()
 	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
 		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
+		closed = true
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	closed = true
+	if err := os.Rename(temporaryName, path); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }
 
 // GetHTTPHandler returns HTTP handler for ACME challenges

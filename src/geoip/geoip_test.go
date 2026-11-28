@@ -2,15 +2,14 @@ package geoip
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,10 +166,11 @@ func TestLoad_MissingFilesNoPanic(t *testing.T) {
 
 func TestUpdate_DownloadsAndReloads(t *testing.T) {
 	payload := []byte("fake-mmdb-bytes")
+	var checksumRequests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".sha256") {
-			sum := sha256.Sum256(payload)
-			_, _ = fmt.Fprintln(w, hex.EncodeToString(sum[:]))
+			checksumRequests.Add(1)
+			http.NotFound(w, r)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
@@ -186,6 +186,7 @@ func TestUpdate_DownloadsAndReloads(t *testing.T) {
 	m.mirrorBase = srv.URL
 	// Avoid parsing the fake bytes as a real MMDB during the post-update reload.
 	m.openReader = func(path string) (mmReader, error) { return &fakeReader{}, nil }
+	m.validateDatabase = func(path, databaseType, probeIP string) error { return nil }
 
 	if err := m.Update(context.Background()); err != nil {
 		t.Fatalf("Update failed: %v", err)
@@ -203,11 +204,42 @@ func TestUpdate_DownloadsAndReloads(t *testing.T) {
 	if !m.Available() {
 		t.Fatal("databases should be loaded after Update")
 	}
+	if requests := checksumRequests.Load(); requests != 0 {
+		t.Fatalf("GeoIP update requested %d upstream checksums; AI.md forbids checksum gating", requests)
+	}
 	statuses := m.HealthStatuses(time.Now().UTC())
 	for _, key := range []string{"geoip_asn", "geoip_country", "geoip_city"} {
 		if statuses[key] != "ok" {
 			t.Errorf("expected %s=ok, got %q", key, statuses[key])
 		}
+	}
+}
+
+func TestDownloadValidatedFileKeepsLiveFileOnValidationFailure(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "database.mmdb")
+	if err := os.WriteFile(dest, []byte("live database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("invalid replacement"))
+	}))
+	defer srv.Close()
+	err := downloadValidatedFile(context.Background(), srv.Client(), srv.URL, dest, "asn ipv4", "8.8.8.8", func(path, databaseType, probeIP string) error {
+		if databaseType != "asn ipv4" || probeIP != "8.8.8.8" {
+			t.Fatalf("validator received %q and %q", databaseType, probeIP)
+		}
+		return errors.New("invalid fixture")
+	})
+	if err == nil {
+		t.Fatal("expected validation failure")
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "live database" {
+		t.Fatalf("live database replaced on validation failure: %q", got)
 	}
 }
 
@@ -253,12 +285,12 @@ func TestHealthStatusesUsesCachedStateAndOmitesDisabled(t *testing.T) {
 	}
 }
 
-func TestHealthStatusesMissingDatabaseIsError(t *testing.T) {
+func TestHealthStatusesMissingDatabaseIsDegraded(t *testing.T) {
 	m := New(config.GeoIPConfig{Enabled: true}, t.TempDir())
 	m.lastUpdated = time.Now().UTC()
 	statuses := m.HealthStatuses(time.Now().UTC())
-	if statuses["geoip_asn"] != "error" || statuses["geoip_country"] != "error" || statuses["geoip_city"] != "error" {
-		t.Fatalf("missing database checks must report error: %v", statuses)
+	if statuses["geoip_asn"] != "degraded" || statuses["geoip_country"] != "degraded" || statuses["geoip_city"] != "degraded" {
+		t.Fatalf("missing database checks must report degraded: %v", statuses)
 	}
 }
 

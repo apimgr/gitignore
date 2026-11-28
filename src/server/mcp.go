@@ -58,8 +58,14 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		s.writeMCPUnauthorized(w, r, nil)
 		return
 	}
-	if _, err := s.AuthenticateBearerToken(rawToken); err != nil {
+	identity, err := s.AuthenticateBearerToken(rawToken)
+	if err != nil {
 		s.writeMCPUnauthorized(w, r, nil)
+		return
+	}
+	if !tokenScopeAllows(identity.Scope, http.MethodGet) {
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		s.writeMCPError(w, r, nil, -32001, "mcp.errors.unauthorized", http.StatusForbidden)
 		return
 	}
 	if !strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
@@ -221,7 +227,8 @@ func (s *Server) mcpToolsForRequest(r *http.Request) []mcpTool {
 	spec := s.openAPISpec(r)
 	specPaths, _ := spec["paths"].(map[string]interface{})
 	err := chi.Walk(s.router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
-		if method != http.MethodGet || !strings.HasPrefix(route, s.apiBasePath()+"/") || strings.Contains(route, "/server/mcp") {
+		if method != http.MethodGet || !strings.HasPrefix(route, s.apiBasePath()+"/") ||
+			strings.Contains(route, "/server/mcp") || strings.Contains(route, "/server/preferences/tokens") {
 			return nil
 		}
 		pathItem, ok := specPaths[route].(map[string]interface{})
@@ -339,6 +346,7 @@ func (s *Server) callMCPTool(r *http.Request, call mcpToolCall) (interface{}, ma
 	request := httptest.NewRequest(http.MethodGet, path, nil)
 	request.Header = r.Header.Clone()
 	request.Header.Set("Accept", "application/json")
+	request.Header.Del("Accept-Encoding")
 	response := httptest.NewRecorder()
 	s.router.ServeHTTP(response, request)
 	body := bytes.TrimSpace(response.Body.Bytes())

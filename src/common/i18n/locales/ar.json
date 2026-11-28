@@ -1073,7 +1073,8 @@
         "combine_requires_names": "الاستخدام: {binary} combine NAME...",
         "get_requires_name": "الاستخدام: {binary} get NAME",
         "search_requires_query": "الاستخدام: {binary} search QUERY",
-        "template_name_required": "اسم القالب مطلوب للأمر {command}"
+        "template_name_required": "اسم القالب مطلوب للأمر {command}",
+        "status_ok": "اجتاز الخادم فحص الصحة"
       },
       "table": {
         "template": "القالب",
@@ -1090,9 +1091,9 @@
       "interactive": {
         "title": "الوضع التفاعلي: {binary}",
         "prompt": "أدخل أمرًا أو اسم قالب. اكتب help لعرض المساعدة أو quit للخروج.",
-        "help": "الأوامر: list، search QUERY، categories، category NAME، get NAME، combine NAME...، stats، help، quit"
+        "help": "الأوامر: list، search QUERY، categories، category NAME، get NAME، combine NAME...، stats، help، quit, status"
       },
-      "help": "{binary} {version} - واجهة سطر الأوامر لـ gitignore\n\nالاستخدام:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nالأوامر:\n  list                          عرض جميع أسماء القوالب\n  search QUERY                  البحث عن القوالب بالاسم أو الوسم\n  categories                    عرض الفئات\n  category NAME                 عرض قوالب فئة محددة\n  get NAME | template NAME       طباعة قالب واحد\n  combine NAME...                دمج القوالب (افتراضي عند تمرير أسماء مجردة)\n  stats                         عرض إحصاءات قوالب الخادم\n\nالخيارات:\n-h, --help                             - عرض المساعدة\n-v, --version                           - عرض الإصدار\n--shell completions [SHELL]            - طباعة إكمالات الصدفة (يُكتشف تلقائياً عند حذف SHELL)\n--shell init [SHELL]                   - طباعة أمر تهيئة الصدفة (يُكتشف تلقائياً عند حذف SHELL)\n--shell help                           - عرض مساعدة تكامل الصدفة\n\n--server URL                           - عنوان URL للخادم (الافتراضي من cli.yml)\n--config NAME                          - اسم ملف تعريف الإعدادات (الافتراضي cli)\n--output {text|json|table}              - تنسيق الإخراج (الافتراضي text)\n--debug                                - إخراج التصحيح\n--color {auto|yes|no}                  - ألوان الإخراج (الافتراضي auto)\n--lang CODE                            - لغة الإخراج (الافتراضي auto)\n\nالأصداف:\nشغّل البرنامج دون وسيطات لبدء الوضع التفاعلي.\nأمثلة:\nأمثلة:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - واجهة سطر الأوامر لـ gitignore\n\nالاستخدام:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nالأوامر:\n  list                          عرض جميع أسماء القوالب\n  search QUERY                  البحث عن القوالب بالاسم أو الوسم\n  categories                    عرض الفئات\n  category NAME                 عرض قوالب فئة محددة\n  get NAME | template NAME       طباعة قالب واحد\n  combine NAME...                دمج القوالب (افتراضي عند تمرير أسماء مجردة)\n  stats                         عرض إحصاءات قوالب الخادم\n  status                        التحقق من صحة الخادم\n\nالخيارات:\n-h, --help                             - عرض المساعدة\n-v, --version                           - عرض الإصدار\n--shell completions [SHELL]            - طباعة إكمالات الصدفة (يُكتشف تلقائياً عند حذف SHELL)\n--shell init [SHELL]                   - طباعة أمر تهيئة الصدفة (يُكتشف تلقائياً عند حذف SHELL)\n--shell help                           - عرض مساعدة تكامل الصدفة\n\n--server URL                           - عنوان URL للخادم (الافتراضي من cli.yml)\n--config NAME                          - اسم ملف تعريف الإعدادات (الافتراضي cli)\n--output {text|json|table}              - تنسيق الإخراج (الافتراضي text)\n--debug                                - إخراج التصحيح\n--color {auto|yes|no}                  - ألوان الإخراج (الافتراضي auto)\n--lang CODE                            - لغة الإخراج (الافتراضي auto)\n\nالأصداف:\nشغّل البرنامج دون وسيطات لبدء الوضع التفاعلي.\nأمثلة:\nأمثلة:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "الخادم: {server}",
       "help_label": "عرض المساعدة",
@@ -1149,7 +1150,9 @@
           "settings": "إعدادات",
           "settings_description": "تكوين اتصال الخادم",
           "stats": "إحصائيات",
-          "stats_description": "عرض إحصائيات الكتالوج"
+          "stats_description": "عرض إحصائيات الكتالوج",
+          "status": "الحالة",
+          "status_description": "التحقق من صحة الخادم"
         },
         "back_help": "إيسك: العودة",
         "category_placeholder": "اسم الفئة",
@@ -1664,6 +1667,9 @@
     "create_linked": "إنشاء رمز مرتبط",
     "name": "الاسم",
     "name_hint": "مثال: عميل MCP",
+    "scope": "النطاق",
+    "scope_read": "قراءة فقط",
+    "scope_read_write": "قراءة وكتابة",
     "expiry": "انتهاء الصلاحية",
     "never": "أبدًا",
     "days_7": "7 أيام",

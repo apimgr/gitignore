@@ -312,18 +312,20 @@ func emitDatabaseError(errMsg string, since time.Time) {
 // emitLifecycleEmail records every lifecycle transition and delivers its
 // optional operator email without holding up listener readiness or shutdown.
 func emitLifecycleEmail(event, reason string, wait time.Duration) {
-	if event == "startup" {
+	switch event {
+	case "startup":
 		log.Printf("INFO Server started")
-	} else {
+	default:
 		log.Printf("INFO Server stopped")
 	}
 	if notifier == nil {
 		return
 	}
 	enabled := false
-	if event == "startup" {
+	switch event {
+	case "startup":
 		enabled = notifier.cfg.Server.Notifications.Email.Events.Startup
-	} else if event == "shutdown" {
+	case "shutdown":
 		enabled = notifier.cfg.Server.Notifications.Email.Events.Shutdown
 	}
 	if !enabled || !notifier.sender.CanSend() {

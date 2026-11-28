@@ -1,7 +1,7 @@
 {{define "content"}}
 <h1>{{t .Lang "nav.all_templates"}}</h1>
 <p>{{tf .Lang "web.catalog.count" "count" (len .Data.templates)}}</p>
-<ul class="templates">
+<ul class="grid">
 {{range .Data.templates}}<li><a href="{{path (printf "/template/%s" .)}}">{{.}}</a></li>{{end}}
 </ul>
 {{end}}

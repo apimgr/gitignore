@@ -14,8 +14,11 @@ func exerciseOwnerTokenDatabaseLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if primary.Kind != "primary" || primary.OwnerID != "owner-1" || primary.CreatedAt != now.Unix() {
+	if primary.Kind != "primary" || primary.Scope != "global" || primary.OwnerID != "owner-1" || primary.CreatedAt != now.Unix() {
 		t.Fatalf("primary token = %+v", primary)
+	}
+	if len(primary.ID) != 36 || primary.ID[14] != '7' {
+		t.Fatalf("primary token ID = %q, want a UUID v7 public ID", primary.ID)
 	}
 	if last4, err := OwnerTokenLast4("owner-1"); err != nil || last4 != "mary" {
 		t.Fatalf("OwnerTokenLast4 = %q, %v", last4, err)
@@ -29,8 +32,15 @@ func exerciseOwnerTokenDatabaseLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if linked.Kind != "linked" || !linked.Name.Valid || linked.Name.String != "automation" || !linked.ExpiresAt.Valid {
+	if linked.Kind != "linked" || linked.Scope != "read-write" || !linked.Name.Valid || linked.Name.String != "automation" || !linked.ExpiresAt.Valid {
 		t.Fatalf("linked token = %+v", linked)
+	}
+	readOnly, err := CreateLinkedOwnerTokenWithScope("owner-1", "read-only", "read", "hash-read", "own_read", "read", "enc-read", nil, 2, now)
+	if err != nil || readOnly.Scope != "read" {
+		t.Fatalf("read-only linked token = %+v, %v", readOnly, err)
+	}
+	if _, err := CreateLinkedOwnerTokenWithScope("owner-1", "invalid", "global", "hash-global", "own_global", "obal", "enc-global", nil, 3, now); err == nil {
+		t.Fatal("global linked token scope was accepted")
 	}
 	if _, err := CreateLinkedOwnerToken("owner-1", "second", "hash-2", "own_second", "cond", "enc-2", nil, 1, now); err == nil {
 		t.Fatal("linked token limit was not enforced")
@@ -49,10 +59,10 @@ func exerciseOwnerTokenDatabaseLifecycle(t *testing.T) {
 	if got, err := GetOwnerToken("owner-1", primary.ID); err != nil || got.TokenHash != "hash-primary" {
 		t.Fatalf("GetOwnerToken = %+v, %v", got, err)
 	}
-	if got, err := ListOwnerTokens("owner-1"); err != nil || len(got) != 2 || got[0].Kind != "primary" {
+	if got, err := ListOwnerTokens("owner-1"); err != nil || len(got) != 3 || got[0].Kind != "primary" {
 		t.Fatalf("ListOwnerTokens = %+v, %v", got, err)
 	}
-	if count, err := CountActiveLinkedTokens("owner-1", now); err != nil || count != 1 {
+	if count, err := CountActiveLinkedTokens("owner-1", now); err != nil || count != 2 {
 		t.Fatalf("CountActiveLinkedTokens = %d, %v", count, err)
 	}
 
@@ -68,7 +78,7 @@ func exerciseOwnerTokenDatabaseLifecycle(t *testing.T) {
 	if last4, err := OwnerTokenLast4("owner-1"); err != nil || last4 != "ated" {
 		t.Fatalf("rotated OwnerTokenLast4 = %q, %v", last4, err)
 	}
-	if err := RotateOwnerToken("owner-1", 9999, "hash-missing", "own_missing", "sing", "enc-missing", now); !errors.Is(err, ErrOwnerTokenNotFound) {
+	if err := RotateOwnerToken("owner-1", "00000000-0000-7000-8000-000000000000", "hash-missing", "own_missing", "sing", "enc-missing", now); !errors.Is(err, ErrOwnerTokenNotFound) {
 		t.Fatalf("missing token rotation error = %v", err)
 	}
 	if err := UpdateLinkedOwnerToken("owner-1", linked.ID, "renamed", nil); err != nil {
@@ -83,10 +93,10 @@ func exerciseOwnerTokenDatabaseLifecycle(t *testing.T) {
 	if err := RevokeLinkedOwnerToken("owner-1", linked.ID, now.Add(3*time.Hour)); !errors.Is(err, ErrOwnerTokenNotFound) {
 		t.Fatalf("duplicate linked revoke error = %v", err)
 	}
-	if count, err := CountActiveLinkedTokens("owner-1", now.Add(2*time.Hour)); err != nil || count != 0 {
+	if count, err := CountActiveLinkedTokens("owner-1", now.Add(2*time.Hour)); err != nil || count != 1 {
 		t.Fatalf("revoked linked count = %d, %v", count, err)
 	}
-	if count, err := RevokeOwnerTokenPrefix("own_rotated", now.Add(3*time.Hour)); err != nil || count != 2 {
+	if count, err := RevokeOwnerTokenPrefix("own_rotated", now.Add(3*time.Hour)); err != nil || count != 3 {
 		t.Fatalf("primary prefix revoke deleted tokens = %d, %v", count, err)
 	}
 	if tokens, err := ListOwnerTokens("owner-1"); err != nil || len(tokens) != 0 {

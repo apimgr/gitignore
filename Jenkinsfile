@@ -98,7 +98,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-linux-amd64 ./src
                         '''
                     }
@@ -116,7 +116,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-linux-arm64 ./src
                         '''
                     }
@@ -135,7 +135,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-darwin-amd64 ./src
                         '''
                     }
@@ -153,7 +153,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-darwin-arm64 ./src
                         '''
                     }
@@ -172,7 +172,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-windows-amd64.exe ./src
                         '''
                     }
@@ -190,7 +190,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-windows-arm64.exe ./src
                         '''
                     }
@@ -209,7 +209,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-freebsd-amd64 ./src
                         '''
                     }
@@ -227,7 +227,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-freebsd-arm64 ./src
                         '''
                     }
@@ -254,7 +254,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-linux-amd64 ./src/client
                         '''
                     }
@@ -272,7 +272,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-linux-arm64 ./src/client
                         '''
                     }
@@ -290,7 +290,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-darwin-amd64 ./src/client
                         '''
                     }
@@ -308,7 +308,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-darwin-arm64 ./src/client
                         '''
                     }
@@ -326,7 +326,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-windows-amd64.exe ./src/client
                         '''
                     }
@@ -344,7 +344,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-windows-arm64.exe ./src/client
                         '''
                     }
@@ -362,7 +362,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-freebsd-amd64 ./src/client
                         '''
                     }
@@ -380,7 +380,7 @@ pipeline {
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${BINDIR}/${PROJECT_NAME}-cli-freebsd-arm64 ./src/client
                         '''
                     }
@@ -400,8 +400,8 @@ pipeline {
                         -w /app \
                         -e PROJECT_ORG=${PROJECT_ORG} \
                         -e INTERNAL_NAME=${INTERNAL_NAME} \
-                        casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
-                        sh -eu -c 'temp_parent="${TMPDIR:-/tmp}/${PROJECT_ORG}"; mkdir -p "$temp_parent"; test_tmp=$(mktemp -d "$temp_parent/${INTERNAL_NAME}-XXXXXX"); trap '\''case "$test_tmp" in "$temp_parent/${INTERNAL_NAME}-"*) rm -rf -- "$test_tmp" ;; esac'\'' EXIT; export TMPDIR="$test_tmp"; go test -run '\''TestKeyConsistency|TestLocalesFS'\'' ./src/common/i18n/...; go test -coverprofile="$test_tmp/coverage.out" ./...; coverage=$(go tool cover -func="$test_tmp/coverage.out" | grep total | sed "s/.*: \\([0-9]*\\).*/\\1/"); test "$coverage" -ge 60'
+                        casjaysdev/go:latest \
+                        sh -eu -c './tests/stylelint.sh; go vet ./...; staticcheck ./...; temp_parent="${TMPDIR:-/tmp}/${PROJECT_ORG}"; mkdir -p "$temp_parent"; test_tmp=$(mktemp -d "$temp_parent/${INTERNAL_NAME}-XXXXXX"); trap '\''case "$test_tmp" in "$temp_parent/${INTERNAL_NAME}-"*) rm -rf -- "$test_tmp" ;; esac'\'' EXIT; export TMPDIR="$test_tmp"; go test -run '\''TestKeyConsistency|TestLocalesFS'\'' ./src/common/i18n/...; go test -coverprofile="$test_tmp/coverage.out" ./...; coverage=$(go tool cover -func="$test_tmp/coverage.out" | grep total | sed "s/.*: \\([0-9]*\\).*/\\1/"); test "$coverage" -ge 60'
                 '''
             }
         }
@@ -430,8 +430,12 @@ pipeline {
                     steps {
                         sh '''
                             set -eu
-                            if grep -nE 'casjaysdev/go:latest|docker:[^@[:space:]]+|trufflesecurity/trufflehog:[^@[:space:]]+|aquasec/trivy:[^@[:space:]]+' Jenkinsfile; then
-                                echo "ERROR: Jenkins container images must be pinned by digest" >&2
+                            if grep -nE 'docker:[^@[:space:]]+|trufflesecurity/trufflehog:[^@[:space:]]+|aquasec/trivy:[^@[:space:]]+' Jenkinsfile; then
+                                echo "ERROR: third-party Jenkins container images must be pinned by digest" >&2
+                                exit 1
+                            fi
+                            if ! grep -q 'casjaysdev/go:latest' Jenkinsfile || grep -q 'casjaysdev/go@sha256:' Jenkinsfile; then
+                                echo "ERROR: Jenkins must use the maintained casjaysdev/go:latest toolchain image" >&2
                                 exit 1
                             fi
                             if grep -RnE '^[[:space:]]*uses:' .github/workflows .gitea/workflows .forgejo/workflows 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)'; then
@@ -451,7 +455,7 @@ pipeline {
                         sh '''
                             docker run --rm -v "$WORKSPACE:/app" -w /app \
                                 -e GOFLAGS=-buildvcs=false \
-                                casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                                casjaysdev/go:latest \
                                 govulncheck ./...
                         '''
                     }
@@ -507,7 +511,7 @@ pipeline {
                         -v ${WORKSPACE}:/app \
                         -w /app \
                         -e GOFLAGS=-buildvcs=false \
-                        casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                        casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
                 '''
                 sh '''
@@ -547,7 +551,7 @@ pipeline {
                         -v ${WORKSPACE}:/app \
                         -w /app \
                         -e GOFLAGS=-buildvcs=false \
-                        casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                        casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
                 '''
                 sh '''
@@ -587,7 +591,7 @@ pipeline {
                         -v ${WORKSPACE}:/app \
                         -w /app \
                         -e GOFLAGS=-buildvcs=false \
-                        casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a \
+                        casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
                 '''
                 sh '''

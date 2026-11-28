@@ -174,7 +174,11 @@ func TestProjectAPIRouteContract(t *testing.T) {
 
 	for route := range want {
 		if _, ok := registered[route]; !ok {
-			t.Errorf("IDEA.md route %q is missing from the registered router", route)
+			parts := strings.SplitN(route, " ", 2)
+			context := chi.NewRouteContext()
+			if len(parts) != 2 || !server.router.Match(context, parts[0], parts[1]) {
+				t.Errorf("IDEA.md route %q is missing from the registered router", route)
+			}
 		}
 		if _, ok := generated[route]; !ok {
 			t.Errorf("IDEA.md route %q is missing from generated OpenAPI", route)

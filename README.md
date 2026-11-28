@@ -18,7 +18,7 @@ GitIgnore serves a curated, embedded catalog of `.gitignore` templates through a
 - Publish public `security.txt` and generated `llms.txt` discovery documents.
 - Serve a public sitemap and valid empty Atom/RSS feeds; the embedded catalog has no timestamped public item pages.
 - Use public About, Help, Privacy, Terms, Security, DPO, Preferences, and health pages. Contact reporting is linked from the Security page and security.txt; vulnerability reports return a tracking ID with a private status link usable once per UTC day.
-- Synchronize theme and language preferences between devices without exporting consent or credentials.
+- Manage linked API tokens and synchronize theme and language preferences between devices without user accounts or exporting consent or credentials.
 - Choose from English, Arabic, German, Spanish, French, Italian, Japanese, and Chinese interfaces.
 
 The catalog API is public and read-only. There are no user accounts, admin web panel, or user-submitted templates. See [IDEA.md](IDEA.md) for product scope.

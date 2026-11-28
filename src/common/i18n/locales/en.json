@@ -994,7 +994,8 @@
         "combine_requires_names": "Usage: {binary} combine NAME...",
         "get_requires_name": "Usage: {binary} get NAME",
         "search_requires_query": "Usage: {binary} search QUERY",
-        "template_name_required": "Template name required for {command}"
+        "template_name_required": "Template name required for {command}",
+        "status_ok": "Server health check passed"
       },
       "table": {
         "template": "Template",
@@ -1011,9 +1012,9 @@
       "interactive": {
         "title": "Interactive mode: {binary}",
         "prompt": "Enter a command or template name. Type help for help or quit to exit.",
-        "help": "Commands: list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit"
+        "help": "Commands: list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit, status"
       },
-      "help": "{binary} {version} - CLI for gitignore\n\nUsage:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nCommands:\n  list                          List all template names\n  search QUERY                  Search templates by name/tag\n  categories                    List categories\n  category NAME                 List templates in a category\n  get NAME | template NAME       Print a single template\n  combine NAME...                Merge templates (default when args are bare names)\n  stats                         Show server template statistics\n\nFlags:\n-h, --help                             - Show help\n-v, --version                           - Show version\n--update {check|yes}                    - Check for or install a CLI update\n--shell completions [SHELL]            - Print shell completions (auto-detect if SHELL omitted)\n--shell init [SHELL]                   - Print shell init command (auto-detect if SHELL omitted)\n--shell help                           - Show shell integration help\n\n--server URL                           - Server URL (default: from cli.yml)\n--config NAME                          - Config profile name (default: cli)\n--output {text|json|table}              - Output format (default: text)\n--debug                                - Debug output\n--color {auto|yes|no}                  - Color output (default: auto)\n--lang CODE                            - Language for output (default: auto)\n\nShells: bash, zsh, fish, sh, dash, ksh, powershell, pwsh\n\nRun without arguments for interactive mode.\nExamples:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - CLI for gitignore\n\nUsage:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nCommands:\n  list                          List all template names\n  search QUERY                  Search templates by name/tag\n  categories                    List categories\n  category NAME                 List templates in a category\n  get NAME | template NAME       Print a single template\n  combine NAME...                Merge templates (default when args are bare names)\n  stats                         Show server template statistics\n  status                        Check server health\n\nFlags:\n-h, --help                             - Show help\n-v, --version                           - Show version\n--update {check|yes}                    - Check for or install a CLI update\n--shell completions [SHELL]            - Print shell completions (auto-detect if SHELL omitted)\n--shell init [SHELL]                   - Print shell init command (auto-detect if SHELL omitted)\n--shell help                           - Show shell integration help\n\n--server URL                           - Server URL (default: from cli.yml)\n--config NAME                          - Config profile name (default: cli)\n--output {text|json|table}              - Output format (default: text)\n--debug                                - Debug output\n--color {auto|yes|no}                  - Color output (default: auto)\n--lang CODE                            - Language for output (default: auto)\n\nShells: bash, zsh, fish, sh, dash, ksh, powershell, pwsh\n\nRun without arguments for interactive mode.\nExamples:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "Server: {server}",
       "help_label": "Show help",
@@ -1089,7 +1090,9 @@
           "settings": "Settings",
           "settings_description": "Configure the server connection",
           "quit": "Quit",
-          "quit_description": "Exit the CLI"
+          "quit_description": "Exit the CLI",
+          "status": "Status",
+          "status_description": "Check server health"
         }
       },
       "gui": {
@@ -1584,6 +1587,9 @@
     "create_linked": "Create linked token",
     "name": "Name",
     "name_hint": "For example: MCP client",
+    "scope": "Scope",
+    "scope_read": "Read only",
+    "scope_read_write": "Read and write",
     "expiry": "Expiry",
     "never": "Never",
     "days_7": "7 days",

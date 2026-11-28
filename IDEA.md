@@ -30,7 +30,7 @@ client_binary: gitignore-cli
 - Public discovery files: `/sitemap.xml`, `/feed.xml`, and `/rss.xml`; template feeds remain empty because catalog entries have no publication timestamps
 - Server pages: `/server/about`, `/server/help`, `/server/healthz`, `/server/privacy`, `/server/terms`, `/server/security`, `/server/security/policy`, and `/server/security/thanks`; the report form at `/server/contact` is reached through the security page or its signed security contact link
 - Guest browser preferences at `/server/preferences` with stateless cross-device export/import at `/server/preferences/sync`; preferences and consent remain in browser cookies and are not tied to an account
-- CLI client (`gitignore-cli`) for shell-pipeline use: `gitignore-cli Go Node > .gitignore`
+- CLI client (`gitignore-cli`) for template retrieval, composition, discovery, shell-pipeline output, and server health checks: `gitignore-cli Go Node > .gitignore`
 - OpenAPI/Swagger docs at `/api/{api_version}/server/swagger`
 - GraphQL at `/api/{api_version}/server/graphql` with `/api/graphql` as the current-version alias
 - MCP Streamable HTTP at `/api/{api_version}/server/mcp` with `/api/mcp` and `/mcp` aliases; exposes the public catalog API as read-only tools and requires a valid owner or operator bearer token

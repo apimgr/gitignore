@@ -275,6 +275,7 @@ func TestScheduledIncrementalBackupRestoresChangesAndDeletions(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	cfg := config.DefaultConfig()
+	cfg.Server.Maintenance.Cleanup.DiskThreshold = 100
 	first := time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC)
 	if err := runScheduledBackup(cfg, configDir, dataDir, backupDir, "daily", first); err != nil {
 		t.Fatal(err)

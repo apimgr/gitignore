@@ -31,6 +31,11 @@ func (s *Server) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleDebugComponents(w http.ResponseWriter, r *http.Request) {
+	title := i18n.Translate(i18n.LangFromContext(r.Context()), "health.field.component")
+	s.renderPage(w, r, "debug_components", PageData{Title: title, Description: title})
+}
+
 // handleDebugConfig shows current configuration
 func (s *Server) handleDebugConfig(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")

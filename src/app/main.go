@@ -426,14 +426,23 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 		cfg.Server.BaseURL = normalizeBaseURL(cfg.Server.BaseURL)
 	}
 
-	// Health check (uses port from config)
+	// Health checks use the same flag, environment, and config precedence as startup.
 	if *showStatus {
 		checkPort := cfg.Server.Port
+		if *port != "" {
+			checkPort = *port
+		} else if envPort := os.Getenv("PORT"); envPort != "" {
+			checkPort = envPort
+		}
 		if checkPort == "" {
-			checkPort = "64580"
+			checkPort = config.DefaultPort()
 		}
 		checkPort = strings.Split(checkPort, ",")[0]
-		if err := checkHealth(checkPort, cfg.Server.BaseURL); err != nil {
+		checkBaseURL := cfg.Server.BaseURL
+		if *baseURLFlag != "" {
+			checkBaseURL = normalizeBaseURL(*baseURLFlag)
+		}
+		if err := checkHealth(checkPort, checkBaseURL); err != nil {
 			fmt.Fprintln(os.Stderr, cliText("cli.main.health_check_failed", "error", err))
 			requestExit(1)
 		}
@@ -884,7 +893,8 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 	}
 	maintenanceObserver := func(event string, snapshot server.MaintenanceSnapshot) {
 		severity, result := "warning", "failure"
-		if event == "server.maintenance_recovered" {
+		switch event {
+		case "server.maintenance_recovered":
 			severity, result = "info", "success"
 		}
 		if err := audit.Append(logsDir, audit.Entry{
@@ -901,9 +911,10 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 		if shouldNotify && notifier != nil && notifier.sender != nil && notifier.sender.CanSend() && notifier.recipient != "" {
 			subject := "Service maintenance status: " + snapshot.Reason
 			body := "The service entered read-only maintenance mode. Reason: " + snapshot.Reason + "."
-			if event == "server.maintenance_recovered" {
+			switch event {
+			case "server.maintenance_recovered":
 				body = "The service recovered from read-only maintenance mode. Reason: " + snapshot.Reason + ". Duration: " + time.Since(snapshot.Since).Round(time.Second).String() + "."
-			} else if event == "server.self_healing_exhausted" {
+			case "server.self_healing_exhausted":
 				body = "Automatic recovery stopped after the configured retry limit. Fix the underlying issue and restart the service."
 			}
 			if err := notifier.sender.Send(notifier.recipient, subject, body); err != nil {
@@ -1389,10 +1400,32 @@ func ensureRuntimeDir(path string) error {
 		return nil
 	}
 	perm := os.FileMode(0700)
-	if os.Geteuid() == 0 {
+	rootMode := os.Geteuid() == 0
+	if rootMode {
 		perm = 0755
 	}
-	return os.MkdirAll(path, perm)
+	if err := os.MkdirAll(path, perm); err != nil {
+		return err
+	}
+	if rootMode {
+		parent := filepath.Dir(filepath.Clean(path))
+		if isSystemRuntimePath(parent) {
+			if err := os.Chmod(parent, 0755); err != nil {
+				return err
+			}
+		}
+	}
+	return os.Chmod(path, perm)
+}
+
+func isSystemRuntimePath(path string) bool {
+	for _, root := range []string{"/etc", "/var", "/mnt/Backups"} {
+		relative, err := filepath.Rel(root, filepath.Clean(path))
+		if err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func probeRuntimeDir(path string) error {

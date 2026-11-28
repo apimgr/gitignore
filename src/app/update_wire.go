@@ -230,10 +230,11 @@ func recordFailedUpdateVersion(dataDir, version string) {
 func recordUpdateAudit(logsDir, event, version, reason string) {
 	result := "success"
 	severity := "info"
-	if event == "update.failed" {
+	switch event {
+	case "update.failed":
 		result = "failure"
 		severity = "error"
-	} else if event == "update.install_skipped" {
+	case "update.install_skipped":
 		result = "skipped"
 	}
 	_ = audit.Append(logsDir, audit.Entry{

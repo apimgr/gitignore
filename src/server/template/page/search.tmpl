@@ -6,7 +6,7 @@
 </form>
 {{if .Data.query}}
 <p>{{tf .Lang "web.search.results" "count" (len .Data.results) "query" .Data.query}}</p>
-<ul class="templates">
+<ul class="grid">
 {{range .Data.results}}<li><a href="{{path (printf "/template/%s" .Name)}}">{{.Name}}</a></li>{{end}}
 </ul>
 {{end}}

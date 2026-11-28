@@ -45,6 +45,37 @@ func TestHandleStaticServesEmbeddedFile(t *testing.T) {
 	}
 }
 
+func TestHandleStaticRuntimeCSSUsesConfiguredToastDurations(t *testing.T) {
+	s := newTestCompatServer(t)
+	s.config.Cfg.Server.Notifications.WebUI.Duration = 4100
+	s.config.Cfg.Server.Notifications.WebUI.WarningDuration = 6200
+	css, ok := s.generatedCSS("runtime.css")
+	if !ok {
+		t.Fatal("runtime.css generator is unavailable")
+	}
+	stamp := strings.Trim(accentETag(css), `"`)
+	request := httptest.NewRequest(http.MethodGet, "/static/css/runtime.css?v="+stamp, nil)
+	response := httptest.NewRecorder()
+	s.handleStatic(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", response.Code)
+	}
+	if !strings.Contains(response.Body.String(), "--toast-duration: 4100ms") || !strings.Contains(response.Body.String(), "--toast-duration-warning: 6200ms") {
+		t.Fatalf("runtime stylesheet is missing configured toast durations: %s", response.Body.String())
+	}
+	if response.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("Cache-Control = %q, want no-cache for config-dependent CSS", response.Header().Get("Cache-Control"))
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/static/css/runtime.css?v="+stamp, nil)
+	request.Header.Set("If-None-Match", response.Header().Get("ETag"))
+	revalidated := httptest.NewRecorder()
+	s.handleStatic(revalidated, request)
+	if revalidated.Code != http.StatusNotModified {
+		t.Fatalf("revalidation status = %d, want 304", revalidated.Code)
+	}
+}
+
 // TestHandleStaticMissingFileIs404 verifies a missing static asset 404s
 // instead of panicking.
 func TestHandleStaticMissingFileIs404(t *testing.T) {
@@ -69,6 +100,23 @@ func TestHandleAPIInfo(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "GitIgnore API") {
 		t.Errorf("expected API name in body: %s", rec.Body.String())
+	}
+}
+
+func TestVersionedAPIRootAndTrailingSlash(t *testing.T) {
+	s := newTestPageServer()
+	s.setupRoutes()
+
+	root := httptest.NewRecorder()
+	s.router.ServeHTTP(root, httptest.NewRequest(http.MethodGet, s.apiBasePath(), nil))
+	if root.Code != http.StatusOK || !strings.Contains(root.Body.String(), `"api_base": "/api/v1"`) {
+		t.Fatalf("API root status=%d body=%s", root.Code, root.Body.String())
+	}
+
+	trailing := httptest.NewRecorder()
+	s.router.ServeHTTP(trailing, httptest.NewRequest(http.MethodGet, s.apiBasePath()+"/", nil))
+	if trailing.Code != http.StatusMovedPermanently || trailing.Header().Get("Location") != s.apiBasePath() {
+		t.Fatalf("trailing-slash API root status=%d location=%q", trailing.Code, trailing.Header().Get("Location"))
 	}
 }
 
@@ -390,7 +438,7 @@ func TestHandleServiceWorker(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/sw.js?v="+s.assetStamp(), nil)
 	rec := httptest.NewRecorder()
 	s.handleServiceWorker(rec, req)
-	for _, expected := range []string{"gitignore-cache-", "NAV_TIMEOUT_MS = 8000", "SKIP_WAITING", "request.mode === 'navigate'", "url.pathname.startsWith('/api/')", "!response.redirected", "offlineResponse()"} {
+	for _, expected := range []string{"gitignore-cache-", "NAV_TIMEOUT_MS = 8000", "SKIP_WAITING", "request.mode === 'navigate'", "url.pathname.startsWith('/api/')", "!response.redirected", "offlineResponse()", "isGeneratedStylesheet(url)", "fetch(request).then(response =>", "caches.match(request).then(cached => cached || new Response('', { status: 504"} {
 		if !strings.Contains(rec.Body.String(), expected) {
 			t.Errorf("service worker missing %q", expected)
 		}

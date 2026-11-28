@@ -51,7 +51,15 @@ func TestEnsureRuntimeDir(t *testing.T) {
 	})
 
 	t.Run("creates the directory", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "nested", "runtime")
+		parent := t.TempDir()
+		parentBefore, err := os.Stat(parent)
+		if err != nil {
+			t.Fatalf("Stat parent before runtime setup: %v", err)
+		}
+		dir := filepath.Join(parent, "nested", "runtime")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
 		if err := ensureRuntimeDir(dir); err != nil {
 			t.Fatalf("ensureRuntimeDir: %v", err)
 		}
@@ -62,7 +70,42 @@ func TestEnsureRuntimeDir(t *testing.T) {
 		if !fi.IsDir() {
 			t.Error("expected a directory to be created")
 		}
+		want := os.FileMode(0700)
+		if os.Geteuid() == 0 {
+			want = 0755
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Errorf("runtime directory mode = %04o, want %04o", got, want)
+		}
+		parentInfo, err := os.Stat(parent)
+		if err != nil {
+			t.Fatalf("Stat parent: %v", err)
+		}
+		if parentInfo.Mode().Perm() != parentBefore.Mode().Perm() {
+			t.Errorf("non-system parent mode = %04o, want unchanged %04o", parentInfo.Mode().Perm(), parentBefore.Mode().Perm())
+		}
 	})
+}
+
+func TestIsSystemRuntimePath(t *testing.T) {
+	for _, test := range []struct {
+		path string
+		want bool
+	}{
+		{path: "/etc/apimgr", want: true},
+		{path: "/var/log/apimgr", want: true},
+		{path: "/mnt/Backups/apimgr", want: true},
+		{path: "/etc", want: false},
+		{path: "/var", want: false},
+		{path: "/tmp/apimgr", want: false},
+		{path: "/various/apimgr", want: false},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			if got := isSystemRuntimePath(test.path); got != test.want {
+				t.Errorf("isSystemRuntimePath(%q) = %t, want %t", test.path, got, test.want)
+			}
+		})
+	}
 }
 
 func TestNormalizeBaseURL(t *testing.T) {

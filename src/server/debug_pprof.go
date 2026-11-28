@@ -66,6 +66,7 @@ func (s *Server) registerDebugRoutes(r chi.Router) {
 	r.Route("/debug", func(debug chi.Router) {
 		debug.Use(s.debugOperatorTokenMiddleware)
 		if settings.RuntimeEndpoints {
+			debug.Get("/components", s.handleDebugComponents)
 			debug.Get("/routes", s.handleDebugRoutes)
 			debug.Get("/config", s.handleDebugConfig)
 			debug.Get("/templates", s.handleDebugTemplates)

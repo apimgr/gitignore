@@ -979,7 +979,8 @@
         "combine_requires_names": "用法: {binary} 组合 NAME...",
         "get_requires_name": "用法: {binary} 获取 NAME",
         "search_requires_query": "用法：{binary} 搜索 QUERY",
-        "template_name_required": "{command}"
+        "template_name_required": "{command}",
+        "status_ok": "服务器健康检查通过"
       },
       "table": {
         "template": "模板",
@@ -996,9 +997,9 @@
       "interactive": {
         "title": "Interactive mode: {binary}",
         "prompt": "输入命令或模板名称。 Type help for help or quit to exit.",
-        "help": "命令：列表、搜索 QUERY、类别、类别 NAME、获取 NAME、组合 NAME...、统计信息、帮助、退出"
+        "help": "命令：列表、搜索 QUERY、类别、类别 NAME、获取 NAME、组合 NAME...、统计信息、帮助、退出, status"
       },
-      "help": "{binary} {version} - gitignore 的 CLI\n\n用途：\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\n命令：\n  list                          列出所有模板名称\n  search QUERY                  按名称或标签搜索模板\n  categories                    列出类别\n  category NAME                 列出类别中的模板\n  get NAME | template NAME       输出单个模板\n  combine NAME...                合并模板（参数为裸名称时的默认操作）\n  stats                         显示服务器模板统计信息\n\n标志：\n-h, --help                             - 显示帮助\n-v, --version                           - 显示版本\n--shell completions [SHELL]            - 输出 shell 补全（省略 SHELL 时自动检测）\n--shell init [SHELL]                   - 输出 shell 初始化命令（省略 SHELL 时自动检测）\n--shell help                           - 显示 shell 集成帮助\n\n--server URL                           - 服务器 URL（默认来自 cli.yml）\n--config NAME                          - 配置配置文件名称（默认：cli）\n--output {text|json|table}              - 输出格式（默认：text）\n--debug                                - 调试输出\n--color {auto|yes|no}                  - 彩色输出（默认：auto）\n--lang CODE                            - 输出语言（默认：auto）\n\nShell：\n不带参数运行以启动交互模式。\n示例：\n示例：\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - gitignore 的 CLI\n\n用途：\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\n命令：\n  list                          列出所有模板名称\n  search QUERY                  按名称或标签搜索模板\n  categories                    列出类别\n  category NAME                 列出类别中的模板\n  get NAME | template NAME       输出单个模板\n  combine NAME...                合并模板（参数为裸名称时的默认操作）\n  stats                         显示服务器模板统计信息\n  status                        检查服务器健康状态\n\n标志：\n-h, --help                             - 显示帮助\n-v, --version                           - 显示版本\n--shell completions [SHELL]            - 输出 shell 补全（省略 SHELL 时自动检测）\n--shell init [SHELL]                   - 输出 shell 初始化命令（省略 SHELL 时自动检测）\n--shell help                           - 显示 shell 集成帮助\n\n--server URL                           - 服务器 URL（默认来自 cli.yml）\n--config NAME                          - 配置配置文件名称（默认：cli）\n--output {text|json|table}              - 输出格式（默认：text）\n--debug                                - 调试输出\n--color {auto|yes|no}                  - 彩色输出（默认：auto）\n--lang CODE                            - 输出语言（默认：auto）\n\nShell：\n不带参数运行以启动交互模式。\n示例：\n示例：\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "服务器：{server}",
       "help_label": "显示帮助",
@@ -1074,7 +1075,9 @@
           "settings": "设置",
           "settings_description": "配置服务器连接",
           "quit": "退出",
-          "quit_description": "退出 CLI"
+          "quit_description": "退出 CLI",
+          "status": "状态",
+          "status_description": "检查服务器健康状态"
         }
       },
       "gui": {
@@ -1569,6 +1572,9 @@
     "create_linked": "创建关联令牌",
     "name": "名称",
     "name_hint": "例如：MCP 客户端",
+    "scope": "范围",
+    "scope_read": "只读",
+    "scope_read_write": "读写",
     "expiry": "有效期",
     "never": "永不过期",
     "days_7": "7 天",

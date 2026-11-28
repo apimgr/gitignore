@@ -161,7 +161,7 @@ func TestSearchCategoriesCategoryTemplates(t *testing.T) {
 			if got := r.URL.Query().Get("q"); got != "go" {
 				t.Errorf("query q = %q, want go", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": []string{"Go"}})
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": []map[string]string{{"name": "Go"}}})
 		case "/api/v1/categories":
 			_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "data": []string{"Root", "Global"}})
 		case "/api/v1/categories/Root":

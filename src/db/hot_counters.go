@@ -19,12 +19,12 @@ var hotCounters = struct {
 	sync.Mutex
 	events           map[string][]int64
 	pending          map[string][]int64
-	tokenUsed        map[int64]int64
-	pendingTokenUsed map[int64]int64
+	tokenUsed        map[string]int64
+	pendingTokenUsed map[string]int64
 	stop             chan struct{}
 	done             chan struct{}
 	pruneAt          time.Time
-}{events: map[string][]int64{}, pending: map[string][]int64{}, tokenUsed: map[int64]int64{}, pendingTokenUsed: map[int64]int64{}}
+}{events: map[string][]int64{}, pending: map[string][]int64{}, tokenUsed: map[string]int64{}, pendingTokenUsed: map[string]int64{}}
 
 func loadRateLimitEvents(ctx context.Context, reader *sql.DB) error {
 	cutoff := time.Now().UTC().Add(-time.Hour).UnixMilli()
@@ -53,14 +53,15 @@ func loadRateLimitEvents(ctx context.Context, reader *sql.DB) error {
 }
 
 func loadHotTokenUses(ctx context.Context, reader *sql.DB) error {
-	rows, err := reader.QueryContext(ctx, "SELECT id, COALESCE(last_used_at, 0) FROM api_tokens")
+	rows, err := reader.QueryContext(ctx, "SELECT "+ownerTokenIDColumn+", COALESCE(last_used_at, 0) FROM api_tokens")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	used := map[int64]int64{}
+	used := map[string]int64{}
 	for rows.Next() {
-		var id, stamp int64
+		var id string
+		var stamp int64
 		if err := rows.Scan(&id, &stamp); err != nil {
 			return err
 		}
@@ -71,7 +72,7 @@ func loadHotTokenUses(ctx context.Context, reader *sql.DB) error {
 	}
 	hotCounters.Lock()
 	hotCounters.tokenUsed = used
-	hotCounters.pendingTokenUsed = map[int64]int64{}
+	hotCounters.pendingTokenUsed = map[string]int64{}
 	hotCounters.Unlock()
 	return nil
 }
@@ -148,7 +149,7 @@ func appendHotRateEvent(key string, now int64, windowSeconds int) ([]int64, erro
 	return active, nil
 }
 
-func queueOwnerTokenUse(tokenID int64, now time.Time) error {
+func queueOwnerTokenUse(tokenID string, now time.Time) error {
 	mu.RLock()
 	ready := conn != nil
 	mu.RUnlock()
@@ -250,7 +251,7 @@ func FlushHotCounters(ctx context.Context) error {
 		}
 	}
 	hotCounters.pending = map[string][]int64{}
-	hotCounters.pendingTokenUsed = map[int64]int64{}
+	hotCounters.pendingTokenUsed = map[string]int64{}
 	hotCounters.Unlock()
 	tokenBatchCommitted := false
 	defer func() {
@@ -285,7 +286,7 @@ func FlushHotCounters(ctx context.Context) error {
 			return requeueHotRateEvents(flat[start:], err)
 		}
 	}
-	ids := make([]int64, 0, len(tokenBatch))
+	ids := make([]string, 0, len(tokenBatch))
 	for id := range tokenBatch {
 		ids = append(ids, id)
 	}
@@ -294,11 +295,11 @@ func FlushHotCounters(ctx context.Context) error {
 		err := Write(ctx, func(tx *sql.Tx) error {
 			for _, id := range ids[start:end] {
 				stamp := tokenBatch[id]
-				if _, err := tx.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND revoked_at IS NULL
+				if _, err := tx.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE `+ownerTokenIDColumn+` = ? AND revoked_at IS NULL
 AND (expires_at IS NULL OR expires_at > ?)`, stamp, id, stamp); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(`UPDATE owners SET last_seen_at = ? WHERE id = (SELECT owner_id FROM api_tokens WHERE id = ?)`, stamp, id); err != nil {
+				if _, err := tx.Exec(`UPDATE owners SET last_seen_at = ? WHERE id = (SELECT owner_id FROM api_tokens WHERE `+ownerTokenIDColumn+` = ?)`, stamp, id); err != nil {
 					return err
 				}
 			}

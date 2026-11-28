@@ -106,6 +106,7 @@ func TestServerPageCopyIsLocalized(t *testing.T) {
 		"Links": {}, "Export": {}, "Status": {}, "Home": {}, "Privacy": {}, "IP Geolocation by DB-IP": {},
 		"English": {}, "Español": {}, "Français": {}, "العربية": {}, "Deutsch": {},
 		"Italiano": {}, "日本語": {}, "中文": {}, "go,node,macos": {},
+		"Error": {}, "Information": {}, "× Error": {}, "i Information": {}, "• Status": {},
 	}
 	for _, page := range pageNames {
 		scenarios := []string{"default"}
@@ -160,7 +161,7 @@ func TestSharedFooterShowsPublishedOverlayAddressesAndBuildStamp(t *testing.T) {
 	}
 	positions := []int{
 		strings.Index(body, "footer-onion-address"), strings.Index(body, "footer-i2p-address"),
-		strings.Index(body, "footer-links"), strings.Index(body, "Made with"),
+		strings.Index(body, `aria-label="Footer navigation"`), strings.Index(body, "Made with"),
 		strings.Index(body, "href=\"/server/healthz\""),
 	}
 	for index := 1; index < len(positions); index++ {
@@ -639,6 +640,7 @@ func TestServerPageShellConformance(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	s := newTestPageServer()
+	s.setupRoutes()
 	pages := []string{
 		"server", "about", "privacy", "contact", "help", "mcp_help", "preferences",
 		"preferences_sync", "preferences_tokens", "terms", "dpo", "security",
@@ -646,6 +648,7 @@ func TestServerPageShellConformance(t *testing.T) {
 		"swagger_ui", "graphql_ui", "healthz",
 	}
 	pagePaths := map[string]string{
+		"preferences":            "/server/preferences",
 		"security_policy":        "/server/security/policy",
 		"security_thanks":        "/server/security/thanks",
 		"security_report_status": "/server/security/report/test",
@@ -660,6 +663,10 @@ func TestServerPageShellConformance(t *testing.T) {
 			pages = append(pages, registered.template)
 			pageSet[registered.template] = true
 		}
+	}
+	templateByPath := make(map[string]string, len(pagePaths))
+	for templateName, path := range pagePaths {
+		templateByPath[path] = templateName
 	}
 	for _, page := range pages {
 		t.Run(page, func(t *testing.T) {
@@ -696,6 +703,7 @@ func TestServerPageShellConformance(t *testing.T) {
 			var headerChildren []string
 			var heading *html.Node
 			var firstBodyAnchors []string
+			pageURL := request.URL
 			var inspect func(*html.Node)
 			inspect = func(node *html.Node) {
 				if node.Type == html.ElementNode {
@@ -730,7 +738,7 @@ func TestServerPageShellConformance(t *testing.T) {
 							breadcrumbCount++
 						}
 					case "header":
-						if hasClass(node, "header") {
+						if hasClass(node, "site-header") {
 							headerCount++
 							for child := node.FirstChild; child != nil; child = child.NextSibling {
 								if child.Type == html.ElementNode {
@@ -775,8 +783,41 @@ func TestServerPageShellConformance(t *testing.T) {
 							t.Error("table is not inside .table-wrapper")
 						}
 					}
-					if node.Data == "a" && node.Parent != nil && node.Parent.Data == "body" && len(firstBodyAnchors) < 2 {
-						firstBodyAnchors = append(firstBodyAnchors, attribute(node, "class"))
+					if node.Data == "a" {
+						href := attribute(node, "href")
+						if href != "" {
+							link, parseErr := url.Parse(href)
+							if parseErr != nil {
+								t.Errorf("invalid link %q: %v", href, parseErr)
+							} else if link.Scheme == "" && (link.Host == "" || strings.EqualFold(link.Host, request.URL.Host)) ||
+								(link.Host != "" && strings.EqualFold(link.Host, request.URL.Host) && (link.Scheme == "http" || link.Scheme == "https")) {
+								resolved := pageURL.ResolveReference(link)
+								routeContext := chi.NewRouteContext()
+								if link.Path != "" && !s.router.Match(routeContext, http.MethodGet, resolved.Path) {
+									t.Errorf("internal link %q does not resolve to a GET route", href)
+								}
+								if resolved.Fragment != "" {
+									targetRoot := root
+									if resolved.Path != request.URL.Path {
+										targetPage := httptest.NewRecorder()
+										targetRequest := httptest.NewRequest(http.MethodGet, resolved.Path, nil)
+										s.renderPage(targetPage, targetRequest, templateByPath[resolved.Path], PageData{Data: map[string]interface{}{}})
+										parsed, targetErr := html.Parse(strings.NewReader(targetPage.Body.String()))
+										if targetErr != nil {
+											t.Errorf("parse internal link target %q: %v", href, targetErr)
+										} else {
+											targetRoot = parsed
+										}
+									}
+									if !hasAnchor(targetRoot, resolved.Fragment) {
+										t.Errorf("internal link %q points to missing fragment %q", href, resolved.Fragment)
+									}
+								}
+							}
+						}
+						if node.Parent != nil && node.Parent.Data == "body" && len(firstBodyAnchors) < 2 {
+							firstBodyAnchors = append(firstBodyAnchors, attribute(node, "class"))
+						}
 					}
 				}
 				for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -800,7 +841,7 @@ func TestServerPageShellConformance(t *testing.T) {
 			if widthModifierCount != 1 {
 				t.Errorf("container width modifiers = %v, want exactly one of container-sm, container-md, or container-lg", containerWidthModifiers)
 			}
-			if headerCount != 1 || strings.Join(headerChildren, ",") != "a.site-brand,nav.nav-links,label.nav-toggle,div.header-actions" {
+			if headerCount != 1 || strings.Join(headerChildren, ",") != "a.site-brand,nav.nav-links,label.nav-toggle,div.site-header-actions" {
 				t.Errorf("header structure = %v (count=%d)", headerChildren, headerCount)
 			}
 			wantBreadcrumb := map[string]string{
@@ -820,6 +861,22 @@ func TestServerPageShellConformance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func hasAnchor(root *html.Node, fragment string) bool {
+	var found bool
+	var visit func(*html.Node)
+	visit = func(node *html.Node) {
+		if node.Type == html.ElementNode && attribute(node, "id") == fragment {
+			found = true
+			return
+		}
+		for child := node.FirstChild; child != nil && !found; child = child.NextSibling {
+			visit(child)
+		}
+	}
+	visit(root)
+	return found
 }
 
 func controlHasLabel(root, control *html.Node) bool {

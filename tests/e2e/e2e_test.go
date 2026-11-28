@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,12 +11,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -25,6 +29,8 @@ import (
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+	nethtml "golang.org/x/net/html"
 )
 
 const (
@@ -34,6 +40,22 @@ const (
 
 var tempDir string
 var debugToken string
+var expectedDebugHTTP500 atomic.Int32
+
+func navigateBrowserPage(ctx context.Context, page string) error {
+	debugErrorPage := page == "/debug/error500"
+	if debugErrorPage {
+		expectedDebugHTTP500.Add(1)
+	}
+	err := chromedp.Do(ctx, chromedp.Navigate(baseURL+page))
+	if debugErrorPage {
+		if err == nil {
+			err = chromedp.Do(ctx, chromedp.Sleep(150*time.Millisecond))
+		}
+		expectedDebugHTTP500.Add(-1)
+	}
+	return err
+}
 
 func TestMain(m *testing.M) {
 	tempDir = os.Getenv("PROJECT_E2E_TMP")
@@ -54,16 +76,16 @@ func TestMain(m *testing.M) {
 		os.Exit(2)
 	}
 	configPath := filepath.Join(configDir, "security.yml")
-	if err := os.WriteFile(configPath, []byte("server:\n  security:\n    allowlist:\n      - cidr: 127.0.0.1/32\n        description: E2E browser runner\n"), 0o600); err != nil {
+	if err := os.WriteFile(configPath, []byte("server:\n  security:\n    allowlist:\n      - cidr: 127.0.0.1/32\n        description: E2E browser runner\n    blocklists:\n      enabled: false\n    geoip:\n      enabled: false\n"), 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "create E2E config: %v\n", err)
 		os.Exit(2)
 	}
-	tokenBytes := make([]byte, 32)
+	tokenBytes := make([]byte, 16)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		fmt.Fprintf(os.Stderr, "generate E2E debug token: %v\n", err)
 		os.Exit(2)
 	}
-	debugToken = hex.EncodeToString(tokenBytes)
+	debugToken = "adm_" + hex.EncodeToString(tokenBytes)
 	if err := os.WriteFile(filepath.Join(tempDir, "config", "secrets.yml"), []byte("server:\n  token: "+debugToken+"\n"), 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "create E2E secrets: %v\n", err)
 		os.Exit(2)
@@ -227,6 +249,233 @@ func TestSSRFeaturePages(t *testing.T) {
 	}
 }
 
+func TestFullCrawlInternalLinks(t *testing.T) {
+	client := &http.Client{Timeout: 10 * time.Second}
+	queue := []string{"/"}
+	visited := make(map[string]bool)
+	for len(queue) > 0 {
+		path := queue[0]
+		queue = queue[1:]
+		if visited[path] {
+			continue
+		}
+		visited[path] = true
+		response, err := client.Get(baseURL + path)
+		if err != nil {
+			t.Errorf("GET %s failed: %v", path, err)
+			continue
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, 4<<20))
+		response.Body.Close()
+		if readErr != nil {
+			t.Errorf("read %s: %v", path, readErr)
+			continue
+		}
+		if response.StatusCode >= http.StatusBadRequest {
+			t.Errorf("GET %s returned %d: %s", path, response.StatusCode, strings.TrimSpace(string(body)))
+			continue
+		}
+		if !strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/html") {
+			continue
+		}
+		parsed, err := url.Parse(baseURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pageURL, err := parsed.Parse(path)
+		if err != nil {
+			t.Errorf("parse page URL %s: %v", path, err)
+			continue
+		}
+		document, err := nethtml.Parse(bytes.NewReader(body))
+		if err != nil {
+			t.Errorf("parse HTML at %s: %v", path, err)
+			continue
+		}
+		var links []string
+		var collectLinks func(*nethtml.Node)
+		collectLinks = func(node *nethtml.Node) {
+			if node.Type == nethtml.ElementNode && node.Data == "a" {
+				for _, attribute := range node.Attr {
+					if attribute.Key == "href" {
+						links = append(links, attribute.Val)
+					}
+				}
+			}
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				collectLinks(child)
+			}
+		}
+		collectLinks(document)
+		for _, href := range links {
+			link, err := url.Parse(href)
+			if err != nil || link.Scheme != "" && link.Scheme != "http" && link.Scheme != "https" || link.Host != "" && link.Host != parsed.Host {
+				continue
+			}
+			resolved := pageURL.ResolveReference(link)
+			if resolved.Host != parsed.Host || resolved.Path == "" || resolved.Path == "/static/" || strings.HasPrefix(resolved.Path, "/static/") {
+				continue
+			}
+			resolved.Fragment = ""
+			next := resolved.EscapedPath()
+			if resolved.RawQuery != "" {
+				next += "?" + resolved.RawQuery
+			}
+			if !visited[next] {
+				queue = append(queue, next)
+			}
+		}
+		if len(visited)+len(queue) > 20000 {
+			t.Fatal("internal link crawl exceeded 20000 unique URLs")
+		}
+	}
+	if len(visited) < 10 {
+		t.Errorf("internal link crawl reached only %d URLs", len(visited))
+	}
+}
+
+func TestOwnerTokenAndMCPFlows(t *testing.T) {
+	request := func(method, path, token, body string, headers map[string]string) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(method, baseURL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		for key, value := range headers {
+			req.Header.Set(key, value)
+		}
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response, data
+	}
+	decodeData := func(body []byte) map[string]interface{} {
+		t.Helper()
+		var envelope struct {
+			Data map[string]interface{} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &envelope); err != nil {
+			t.Fatalf("decode API response: %v: %s", err, body)
+		}
+		return envelope.Data
+	}
+	apiHeaders := map[string]string{"Content-Type": "application/json"}
+	issued, body := request(http.MethodPost, "/api/v1/server/preferences/tokens/primary", "", "{}", apiHeaders)
+	if issued.StatusCode != http.StatusCreated {
+		t.Fatalf("issue primary token: status=%d body=%s", issued.StatusCode, body)
+	}
+	primary := decodeData(body)["owner_token"].(string)
+	if duplicate, duplicateBody := request(http.MethodPost, "/api/v1/server/preferences/tokens/primary", primary, "{}", apiHeaders); duplicate.StatusCode != http.StatusConflict {
+		t.Fatalf("issue duplicate primary: status=%d body=%s", duplicate.StatusCode, duplicateBody)
+	}
+	linkedResponse, linkedBody := request(http.MethodPost, "/api/v1/server/preferences/tokens", primary, `{"name":"e2e-client","scope":"read","expires":"never"}`, apiHeaders)
+	if linkedResponse.StatusCode != http.StatusCreated {
+		t.Fatalf("create linked token: status=%d body=%s", linkedResponse.StatusCode, linkedBody)
+	}
+	linkedData := decodeData(linkedBody)
+	linked := linkedData["linked_token"].(string)
+	linkedID := fmt.Sprint(linkedData["id"])
+	if linkedID == "<nil>" || linkedID == "" {
+		t.Fatalf("linked token response has no id: %s", linkedBody)
+	}
+	if denied, _ := request(http.MethodGet, "/api/v1/server/preferences/tokens", "", "", nil); denied.StatusCode != http.StatusUnauthorized {
+		t.Errorf("owner-token list without a token returned %d; want 401", denied.StatusCode)
+	}
+	if denied, deniedBody := request(http.MethodGet, "/api/v1/server/preferences/tokens", linked, "", nil); denied.StatusCode != http.StatusForbidden {
+		t.Errorf("linked token management returned %d; want 403: %s", denied.StatusCode, deniedBody)
+	}
+	callMCP := func(token string) (*http.Response, []byte) {
+		return request(http.MethodPost, "/mcp", token, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_api_v1_templates_name","arguments":{"name":"Go"}},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}`, map[string]string{
+			"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28",
+			"Mcp-Method": "tools/call", "Mcp-Name": "get_api_v1_templates_name",
+		})
+	}
+	if denied, _ := callMCP(""); denied.StatusCode != http.StatusUnauthorized {
+		t.Errorf("MCP without token returned %d; want 401", denied.StatusCode)
+	}
+	for label, token := range map[string]string{"primary": primary, "linked": linked} {
+		response, result := callMCP(token)
+		if response.StatusCode != http.StatusOK || !bytes.Contains(result, []byte("Go")) || bytes.Contains(result, []byte(`"error"`)) {
+			t.Errorf("MCP tools/call with %s token failed: status=%d body=%s", label, response.StatusCode, result)
+		}
+	}
+	rotated, rotatedBody := request(http.MethodPost, "/api/v1/server/preferences/tokens/primary/rotate", primary, "{}", apiHeaders)
+	if rotated.StatusCode != http.StatusOK {
+		t.Fatalf("rotate primary: status=%d body=%s", rotated.StatusCode, rotatedBody)
+	}
+	newPrimary := decodeData(rotatedBody)["owner_token"].(string)
+	if response, _ := callMCP(primary); response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("old primary remained valid after rotation: status=%d", response.StatusCode)
+	}
+	if response, body := callMCP(linked); response.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("Go")) {
+		t.Errorf("linked token did not survive primary rotation: status=%d body=%s", response.StatusCode, body)
+	}
+	linkRotate, linkRotateBody := request(http.MethodPost, "/api/v1/server/preferences/tokens/"+linkedID+"/rotate", newPrimary, "{}", apiHeaders)
+	if linkRotate.StatusCode != http.StatusOK {
+		t.Fatalf("rotate linked token: status=%d body=%s", linkRotate.StatusCode, linkRotateBody)
+	}
+	newLinked := decodeData(linkRotateBody)["linked_token"].(string)
+	if response, _ := callMCP(linked); response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("old linked token remained valid after rotation: status=%d", response.StatusCode)
+	}
+	if response, body := callMCP(newLinked); response.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("Go")) {
+		t.Errorf("rotated linked token cannot call MCP: status=%d body=%s", response.StatusCode, body)
+	}
+	if revoked, revokedBody := request(http.MethodDelete, "/api/v1/server/preferences/tokens/"+linkedID, newPrimary, "", nil); revoked.StatusCode != http.StatusOK {
+		t.Errorf("revoke linked token: status=%d body=%s", revoked.StatusCode, revokedBody)
+	}
+	if response, _ := callMCP(newLinked); response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("revoked linked token remained valid: status=%d", response.StatusCode)
+	}
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webClient := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	page, err := webClient.Get(baseURL + "/server/preferences/tokens")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageHTML, err := io.ReadAll(page.Body)
+	page.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrfMatch := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindSubmatch(pageHTML)
+	if page.StatusCode != http.StatusOK || len(csrfMatch) != 2 {
+		t.Fatalf("tokens page did not render a CSRF-protected new-token form: status=%d", page.StatusCode)
+	}
+	form := url.Values{"csrf_token": {string(csrfMatch[1])}}
+	created, err := webClient.PostForm(baseURL+"/server/preferences/token/create", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webHTML, err := io.ReadAll(created.Body)
+	created.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCookieSet := false
+	for _, cookie := range jar.Cookies(&url.URL{Scheme: "http", Host: "127.0.0.1:64099"}) {
+		if strings.Contains(cookie.Name, "_owner_token_") && len(cookie.Value) == 36 && strings.HasPrefix(cookie.Value, "own_") {
+			ownerCookieSet = true
+		}
+	}
+	if created.StatusCode != http.StatusOK || !ownerCookieSet || !bytes.Contains(webHTML, []byte("primary-token-value")) {
+		t.Errorf("web token creation did not set an owner cookie and render its one-time value: status=%d cookie=%v", created.StatusCode, ownerCookieSet)
+	}
+}
+
 func TestSSRTemplateHasRealContent(t *testing.T) {
 	response, err := http.Get(baseURL + "/api/v1/templates/Go")
 	if err != nil {
@@ -272,6 +521,90 @@ func TestGraphiQLRTLDoesNotOverflow(t *testing.T) {
 		var rootWidth, viewportWidth int
 		if _, err := fmt.Sscanf(diagnostic, "root=%d/%d", &viewportWidth, &rootWidth); err == nil && rootWidth > viewportWidth {
 			t.Errorf("GraphiQL RTL page overflows: %s", diagnostic)
+		}
+	}
+}
+
+func TestDebugComponentsControlsMeetMobileMinimum(t *testing.T) {
+	ctx := newBrowser(t, false)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(375, 812)); err != nil {
+		t.Fatal(err)
+	}
+	if err := setExtraHTTPHeaders(ctx, network.Headers{"Authorization": "Bearer " + debugToken}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(baseURL+"/debug/components"),
+		chromedp.WaitVisible("main h1"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	diagnostic, err := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify(Array.from(document.querySelectorAll("input:not([type=hidden])")).map(input => {
+		const style = getComputedStyle(input);
+		const label = input.labels && input.labels.length ? input.labels[0] : null;
+		const target = input.matches("input[type=checkbox], input[type=radio]") && label ? label : input;
+		const rect = target.getBoundingClientRect();
+		return {className: input.className, type: input.type, labelClass: label ? label.className : "", height: Math.round(rect.height), minBlockSize: style.minBlockSize, controlHeight: style.getPropertyValue("--control-height"), tapTarget: style.getPropertyValue("--tap-target"), visible: style.display !== "none" && style.visibility !== "hidden" && input.getClientRects().length > 0};
+	}))`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs []struct {
+		ClassName     string `json:"className"`
+		Type          string `json:"type"`
+		LabelClass    string `json:"labelClass"`
+		Height        int    `json:"height"`
+		MinBlockSize  string `json:"minBlockSize"`
+		ControlHeight string `json:"controlHeight"`
+		TapTarget     string `json:"tapTarget"`
+		Visible       bool   `json:"visible"`
+	}
+	if err := json.Unmarshal([]byte(diagnostic), &inputs); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range inputs {
+		if input.Visible && input.Height < 44 {
+			t.Errorf("debug component control misses the mobile touch target: %+v", input)
+		}
+	}
+}
+
+func TestHeaderNavigationFitsTabletViewport(t *testing.T) {
+	ctx := newBrowser(t, false)
+	for _, language := range []string{"en", "ar"} {
+		if err := chromedp.Do(ctx,
+			chromedp.EmulateViewport(768, 1024),
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: "lang", Value: language, URL: baseURL})
+				return err
+			}),
+			chromedp.Navigate(baseURL+"/"),
+			chromedp.WaitVisible(".site-header"),
+			chromedp.Sleep(500*time.Millisecond),
+		); err != nil {
+			t.Fatalf("load tablet header in %s: %v", language, err)
+		}
+		diagnostic, err := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify((() => {
+			const rect = selector => {
+				const element = document.querySelector(selector);
+				const box = element.getBoundingClientRect();
+				return {left: Math.round(box.left), right: Math.round(box.right), clientWidth: element.clientWidth, scrollWidth: element.scrollWidth};
+			};
+			return {width: innerWidth, scrollWidth: document.documentElement.scrollWidth, collapsed: document.documentElement.classList.contains("nav-collapsed"), header: rect(".site-header"), brand: rect(".site-brand"), links: rect(".nav-links"), actions: rect(".site-header-actions")};
+		})())`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var layout struct {
+			Width       int  `json:"width"`
+			ScrollWidth int  `json:"scrollWidth"`
+			Collapsed   bool `json:"collapsed"`
+		}
+		if err := json.Unmarshal([]byte(diagnostic), &layout); err != nil {
+			t.Fatal(err)
+		}
+		if layout.ScrollWidth > layout.Width {
+			t.Errorf("tablet header overflows in %s: %s", language, diagnostic)
 		}
 	}
 }
@@ -403,6 +736,13 @@ func newBrowser(t *testing.T, noJavaScript bool) context.Context {
 	return newBrowserWithTimeout(t, noJavaScript, 30*time.Second)
 }
 
+func setExtraHTTPHeaders(ctx context.Context, headers network.Headers) error {
+	return chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+		_, err := cdp.Call(ctx, target, network.SetExtraHTTPHeaders, network.SetExtraHTTPHeadersParams{Headers: headers})
+		return err
+	}))
+}
+
 func newBrowserWithTimeout(t *testing.T, noJavaScript bool, timeout time.Duration) context.Context {
 	t.Helper()
 	chromiumPath := "/usr/bin/chromium-browser"
@@ -460,7 +800,7 @@ func newBrowserWithTimeout(t *testing.T, noJavaScript bool, timeout time.Duratio
 			}
 			if message.Type == chromedp.ConsoleError || message.IsException() {
 				text := message.String()
-				if strings.Contains(text, "Failed to load resource: the server responded with a status of 404") || strings.Contains(text, "Loading the font 'data:font/") {
+				if strings.Contains(text, "Failed to load resource: the server responded with a status of 404") || strings.Contains(text, "Loading the font 'data:font/") || strings.Contains(text, "status of 500 (Internal Server Error)") && expectedDebugHTTP500.Load() > 0 {
 					continue
 				}
 				errorMu.Lock()
@@ -514,7 +854,7 @@ func TestNoJSBrowserProgressiveEnhancement(t *testing.T) {
 		chromedp.Navigate(baseURL+"/search"),
 		chromedp.SendKeys(`input[name="q"]`, "python"),
 		chromedp.Submit(`input[name="q"]`),
-		chromedp.WaitVisible("ul.templates li"),
+		chromedp.WaitVisible("ul.grid li"),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -589,7 +929,7 @@ func TestNoJSBrowserProgressiveEnhancement(t *testing.T) {
 	if err := chromedp.Do(ctx,
 		chromedp.Click(".nav-toggle"),
 		chromedp.Sleep(350*time.Millisecond),
-		chromedp.Click(".nav-close"),
+		chromedp.Click(".nav-panel .nav-toggle"),
 	); err != nil {
 		t.Fatalf("close mobile navigation with close control without JavaScript: %v", err)
 	}
@@ -636,7 +976,7 @@ func TestFullBrowserThemesAndMobileLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	darkColor, err := chromedp.Run(ctx, chromedp.Evaluate[string](`getComputedStyle(document.documentElement).getPropertyValue("--bg")`))
+	darkColor, err := chromedp.Run(ctx, chromedp.Evaluate[string](`getComputedStyle(document.documentElement).getPropertyValue("--color-bg")`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,7 +990,7 @@ func TestFullBrowserThemesAndMobileLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lightColor, err := chromedp.Run(ctx, chromedp.Evaluate[string](`getComputedStyle(document.documentElement).getPropertyValue("--bg")`))
+	lightColor, err := chromedp.Run(ctx, chromedp.Evaluate[string](`getComputedStyle(document.documentElement).getPropertyValue("--color-bg")`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,42 +998,137 @@ func TestFullBrowserThemesAndMobileLayout(t *testing.T) {
 		t.Errorf("JavaScript theme toggle did not change theme styles: theme=%q dark=%q light=%q", theme, darkColor, lightColor)
 	}
 
-	if err := chromedp.Do(ctx, chromedp.EmulateViewport(375, 812)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(375, 812), chromedp.Click(".nav-toggle"), chromedp.Sleep(350*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
-	overflow, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth > window.innerWidth`))
+	overflow, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => {
+		const root = document.documentElement;
+		const offenders = Array.from(document.body.querySelectorAll("*"))
+			.map(element => ({element, rect: element.getBoundingClientRect()}))
+			.filter(({rect}) => rect.right > innerWidth + 1 || rect.left < -1)
+			.slice(0, 5)
+			.map(({element, rect}) => element.tagName.toLowerCase() + "." + String(element.className).replace(/\\s+/g, ".") + ":" + Math.round(rect.left) + "-" + Math.round(rect.right));
+		const scrollers = Array.from(document.body.querySelectorAll("*"))
+			.filter(element => element.scrollWidth > element.clientWidth + 1)
+			.slice(0, 5)
+			.map(element => element.tagName.toLowerCase() + "." + String(element.className).replace(/\\s+/g, ".") + ":" + element.clientWidth + "/" + element.scrollWidth + "/" + getComputedStyle(element).overflowX);
+		return root.scrollWidth > innerWidth ? root.scrollWidth + "/" + innerWidth + " " + offenders.join(",") + " scrollers=" + scrollers.join(",") : "";
+	})()`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	navigationVisible, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector(".nav-panel").getClientRects().length > 0`))
+	navigationVisible, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => {
+		const checkbox = document.querySelector(".nav-checkbox");
+		const panel = document.querySelector(".nav-panel");
+		return JSON.stringify({checked: checkbox.checked, visible: Array.from(panel.querySelectorAll("a")).every(link => getComputedStyle(link).visibility === "visible" && link.getClientRects().length > 0), selectorMatches: panel.matches(".nav-checkbox:checked ~ .nav-panel"), transform: getComputedStyle(panel).transform, checkboxParent: checkbox.parentElement.tagName, panelParent: panel.parentElement.tagName});
+	})()`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if overflow || !navigationVisible {
-		t.Errorf("mobile layout is unusable: horizontal overflow=%t navigation visible=%t", overflow, navigationVisible)
+	if overflow != "" || !strings.Contains(navigationVisible, `"visible":true`) {
+		t.Errorf("mobile layout is unusable: horizontal overflow=%q navigation=%s", overflow, navigationVisible)
+	}
+}
+
+func registeredBrowserPages() []string {
+	return []string{
+		"/", "/search", "/search?q=python", "/template/Go", "/combine?templates=Go,Node",
+		"/categories", "/list", "/stats", "/docs", "/cli", "/server", "/server/about",
+		"/server/privacy", "/server/contact", "/server/contact?type=abuse", "/server/contact?type=abuse&sent=1", "/server/help",
+		"/server/help/mcp", "/server/preferences", "/server/preferences/sync", "/server/preferences/tokens",
+		"/server/terms", "/server/dpo", "/server/security", "/server/security/policy", "/server/security/thanks",
+		"/server/security/report/invalid", "/server/docs/swagger", "/server/docs/graphql", "/debug/components",
+		"/debug/error500", "/this-page-does-not-exist",
+	}
+}
+
+func TestAccessibilityContrastAllPages(t *testing.T) {
+	axeSource, err := os.ReadFile(filepath.Join("vendor", "axe.min.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := newBrowserWithTimeout(t, false, 10*time.Minute)
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1280, 800)); err != nil {
+		t.Fatal(err)
+	}
+	reportedContrast := map[string]bool{}
+	for _, theme := range []string{"dark", "light"} {
+		if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+			_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: "theme", Value: theme, URL: baseURL})
+			return err
+		})); err != nil {
+			t.Fatalf("set %s theme: %v", theme, err)
+		}
+		for _, page := range registeredBrowserPages() {
+			headers := network.Headers{}
+			if page == "/debug/components" || page == "/debug/error500" {
+				headers["Authorization"] = "Bearer " + debugToken
+			}
+			if err := setExtraHTTPHeaders(ctx, headers); err != nil {
+				t.Fatalf("set headers for %s: %v", page, err)
+			}
+			if err := navigateBrowserPage(ctx, page); err != nil {
+				t.Fatalf("navigate to %s in %s theme: %v", page, theme, err)
+			}
+			injectAxe := "(function(){\n" + string(axeSource) + "\nreturn window.axe.version;})()"
+			version, err := chromedp.Run(ctx, chromedp.Evaluate[string](injectAxe))
+			if err != nil {
+				t.Fatalf("inject axe-core on %s in %s theme: %v", page, theme, err)
+			}
+			if version != "4.14.0" {
+				t.Fatalf("unexpected axe-core version on %s: %s", page, version)
+			}
+			resultJSON, err := chromedp.Run(ctx, chromedp.Evaluate[string](`axe.run(document, {runOnly: {type: "rule", values: ["color-contrast"]}}).then(JSON.stringify)`, chromedp.EvalAwaitPromise))
+			if err != nil {
+				t.Fatalf("run axe-core on %s in %s theme: %v", page, theme, err)
+			}
+			var result struct {
+				Violations []struct {
+					ID    string `json:"id"`
+					Nodes []struct {
+						Target  []string `json:"target"`
+						Summary string   `json:"failureSummary"`
+					} `json:"nodes"`
+				} `json:"violations"`
+			}
+			if err := json.Unmarshal([]byte(resultJSON), &result); err != nil {
+				t.Fatalf("decode axe-core result for %s: %v", page, err)
+			}
+			for _, violation := range result.Violations {
+				for _, node := range violation.Nodes {
+					target := strings.Join(node.Target, ", ")
+					key := theme + ":" + target
+					if reportedContrast[key] {
+						continue
+					}
+					reportedContrast[key] = true
+					t.Errorf("axe %s contrast on %s in %s theme at %s: %s", violation.ID, page, theme, target, strings.TrimSpace(node.Summary))
+				}
+			}
+		}
 	}
 }
 
 func TestLayoutReviewMatrixAllPages(t *testing.T) {
-	ctx := newBrowserWithTimeout(t, false, 10*time.Minute)
+	const workerCount = 4
+	contexts := make([]context.Context, workerCount)
+	for worker := range contexts {
+		contexts[worker] = newBrowserWithTimeout(t, false, 20*time.Minute)
+	}
 	viewports := []struct {
 		width  int
 		height int
 	}{
-		{320, 640}, {375, 812}, {390, 844}, {768, 1024}, {820, 1180},
-		{1024, 768}, {1280, 800}, {1440, 900}, {1920, 1080},
+		{320, 640}, {375, 812}, {390, 844}, {639, 800}, {640, 800}, {767, 900}, {768, 1024}, {820, 1180},
+		{1023, 768}, {1024, 768}, {1279, 800}, {1280, 800}, {1440, 900}, {1920, 1080},
 	}
 	themes := []string{"dark", "light", "auto"}
 	languages := []string{"en", "ar"}
-	pages := []string{
-		"/", "/search", "/search?q=python", "/template/Go", "/combine?templates=Go,Node",
-		"/categories", "/list", "/stats", "/docs", "/cli", "/server", "/server/about",
-		"/server/privacy", "/server/contact", "/server/contact?type=abuse", "/server/contact?type=abuse&sent=1", "/server/help",
-		"/server/help/mcp", "/server/preferences", "/server/preferences/sync",
-		"/server/preferences/tokens", "/server/terms", "/server/dpo", "/server/security",
-		"/server/security/policy", "/server/security/thanks", "/server/security/report/invalid",
-		"/server/docs/swagger", "/server/docs/graphql", "/server/healthz",
-	}
+	pages := registeredBrowserPages()
+	layoutFailureCount := 0
+	layoutFailureSamples := make([]string, 0, 20)
+	var failureMu sync.Mutex
+	var workerErrors []string
 	layoutCheck := `(() => {
 		const failures = [];
 		const root = document.documentElement;
@@ -745,54 +1180,110 @@ func TestLayoutReviewMatrixAllPages(t *testing.T) {
 		if (headings.length !== 1) failures.push("page must have exactly one h1");
 		const targets = document.querySelectorAll("a[href], button, input:not([type=hidden]), select, textarea:not(.CodeMirror textarea), summary, [role=button]");
 		for (const target of targets) {
-			if (window.innerWidth > 820) continue;
+			const minimumTarget = window.innerWidth < 768 ? 44 : 24;
 			if (!visible(target)) continue;
 			if (target.matches("a[href]") && target.closest("p, td, th, .cookie-message")) continue;
 			let box = target.getBoundingClientRect();
 			if (target.matches("input[type=checkbox], input[type=radio]") && target.labels && target.labels.length) box = target.labels[0].getBoundingClientRect();
-			if (box.width < 44 || box.height < 44) failures.push("small touch target: " + target.tagName.toLowerCase() + " " + target.textContent.trim().slice(0, 24) + " " + Math.round(box.width) + "x" + Math.round(box.height));
+			if (box.width < minimumTarget || box.height < minimumTarget) failures.push("small touch target: " + target.tagName.toLowerCase() + " " + target.textContent.trim().slice(0, 24) + " " + Math.round(box.width) + "x" + Math.round(box.height) + " < " + minimumTarget);
 		}
 		return failures.slice(0, 20).join("; ");
 	})()`
+	type variant struct {
+		viewport struct{ width, height int }
+		theme    string
+		language string
+	}
+	variants := make([]variant, 0, len(viewports)*len(themes)*len(languages))
 	for _, viewport := range viewports {
-		if err := chromedp.Do(ctx, chromedp.EmulateViewport(int64(viewport.width), int64(viewport.height))); err != nil {
-			t.Fatalf("set viewport %dx%d: %v", viewport.width, viewport.height, err)
-		}
 		for _, theme := range themes {
-			if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-				_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: "theme", Value: theme, URL: baseURL})
-				return err
-			})); err != nil {
-				t.Fatalf("set theme %q: %v", theme, err)
-			}
 			for _, language := range languages {
-				direction := "ltr"
-				if language == "ar" {
-					direction = "rtl"
-				}
-				if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-					_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: "lang", Value: language, URL: baseURL})
-					return err
-				})); err != nil {
-					t.Fatalf("set language %q: %v", language, err)
-				}
-				for _, page := range pages {
-					var failures string
-					script := strings.ReplaceAll(layoutCheck, "__DIR__", `"`+direction+`"`)
-					if err := chromedp.Do(ctx, chromedp.Navigate(baseURL+page)); err != nil {
-						t.Fatalf("layout matrix page %s at %dx%d theme=%s lang=%s: %v", page, viewport.width, viewport.height, theme, language, err)
-					}
-					failures, err := chromedp.Run(ctx, chromedp.Evaluate[string](script))
-					if err != nil {
-						t.Fatalf("layout matrix page %s at %dx%d theme=%s lang=%s: %v", page, viewport.width, viewport.height, theme, language, err)
-					}
-					if failures != "" {
-						t.Errorf("layout matrix page %s at %dx%d theme=%s lang=%s: %s", page, viewport.width, viewport.height, theme, language, failures)
-					}
-				}
+				variants = append(variants, variant{
+					viewport: struct{ width, height int }{viewport.width, viewport.height},
+					theme:    theme,
+					language: language,
+				})
 			}
 		}
 	}
+	workerVariants := make([][]variant, workerCount)
+	for index, item := range variants {
+		workerVariants[index%workerCount] = append(workerVariants[index%workerCount], item)
+	}
+	var workers sync.WaitGroup
+	for worker, ctx := range contexts {
+		workers.Add(1)
+		go func(ctx context.Context, items []variant) {
+			defer workers.Done()
+			for _, item := range items {
+				direction := "ltr"
+				if item.language == "ar" {
+					direction = "rtl"
+				}
+				if err := chromedp.Do(ctx,
+					chromedp.EmulateViewport(int64(item.viewport.width), int64(item.viewport.height)),
+					chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+						for _, cookie := range []network.SetCookieParams{
+							{Name: "theme", Value: item.theme, URL: baseURL},
+							{Name: "lang", Value: item.language, URL: baseURL},
+						} {
+							if _, err := cdp.Call(ctx, target, network.SetCookie, cookie); err != nil {
+								return err
+							}
+						}
+						return nil
+					}),
+				); err != nil {
+					failureMu.Lock()
+					workerErrors = append(workerErrors, fmt.Sprintf("set viewport/theme/language for %dx%d theme=%s lang=%s: %v", item.viewport.width, item.viewport.height, item.theme, item.language, err))
+					failureMu.Unlock()
+					continue
+				}
+				script := strings.ReplaceAll(layoutCheck, "__DIR__", `"`+direction+`"`)
+				for _, page := range pages {
+					headers := network.Headers{}
+					if page == "/debug/components" || page == "/debug/error500" {
+						headers["Authorization"] = "Bearer " + debugToken
+					}
+					if err := setExtraHTTPHeaders(ctx, headers); err != nil {
+						failureMu.Lock()
+						workerErrors = append(workerErrors, fmt.Sprintf("set headers for %s at %dx%d theme=%s lang=%s: %v", page, item.viewport.width, item.viewport.height, item.theme, item.language, err))
+						failureMu.Unlock()
+						break
+					}
+					if err := navigateBrowserPage(ctx, page); err != nil {
+						failureMu.Lock()
+						workerErrors = append(workerErrors, fmt.Sprintf("navigate %s at %dx%d theme=%s lang=%s: %v", page, item.viewport.width, item.viewport.height, item.theme, item.language, err))
+						failureMu.Unlock()
+						break
+					}
+					failures, err := chromedp.Run(ctx, chromedp.Evaluate[string](script))
+					if err != nil {
+						failureMu.Lock()
+						workerErrors = append(workerErrors, fmt.Sprintf("inspect %s at %dx%d theme=%s lang=%s: %v", page, item.viewport.width, item.viewport.height, item.theme, item.language, err))
+						failureMu.Unlock()
+						break
+					}
+					if failures != "" {
+						failureMu.Lock()
+						layoutFailureCount++
+						if len(layoutFailureSamples) < cap(layoutFailureSamples) {
+							layoutFailureSamples = append(layoutFailureSamples, fmt.Sprintf("%s at %dx%d theme=%s lang=%s: %s", page, item.viewport.width, item.viewport.height, item.theme, item.language, failures))
+						}
+						failureMu.Unlock()
+					}
+				}
+			}
+		}(ctx, workerVariants[worker])
+	}
+	workers.Wait()
+	if layoutFailureCount > 0 {
+		t.Errorf("layout review matrix found %d failing page checks; first %d: %s", layoutFailureCount, len(layoutFailureSamples), strings.Join(layoutFailureSamples, " | "))
+	}
+	for _, err := range workerErrors {
+		t.Error(err)
+	}
+	ctx := contexts[0]
 
 	if err := chromedp.Do(ctx,
 		chromedp.EmulateViewport(320, 640),
@@ -802,6 +1293,7 @@ func TestLayoutReviewMatrixAllPages(t *testing.T) {
 		}),
 		chromedp.Navigate(baseURL+"/"),
 		chromedp.Click(".nav-toggle"),
+		chromedp.Sleep(350*time.Millisecond),
 	); err != nil {
 		t.Fatalf("open Arabic mobile navigation: %v", err)
 	}
@@ -854,12 +1346,74 @@ func TestLayoutReviewMatrixAllPages(t *testing.T) {
 	}
 }
 
+func TestComponentGalleryDialogBehavior(t *testing.T) {
+	ctx := newBrowserWithTimeout(t, false, time.Minute)
+	if err := setExtraHTTPHeaders(ctx, network.Headers{"Authorization": "Bearer " + debugToken}); err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Do(ctx, chromedp.Navigate(baseURL+"/debug/components"), chromedp.WaitReady("body")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => { document.querySelector("#cookie-consent")?.remove(); return true; })()`)); err != nil {
+		t.Fatal(err)
+	}
+	appLoaded, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`typeof completeBootRender === "function"`))
+	if err != nil || !appLoaded {
+		t.Fatalf("application JavaScript did not initialize: loaded=%t err=%v", appLoaded, err)
+	}
+	err = chromedp.Do(ctx,
+		chromedp.WaitVisible(`[data-js-dialog-open="gallery-modal-dialog"]`),
+		chromedp.Click(`[data-js-dialog-open="gallery-modal-dialog"]`),
+		chromedp.WaitVisible("#gallery-modal-dialog[open]"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector("#gallery-modal-dialog").open`))
+	if err != nil || !open {
+		t.Fatalf("gallery dialog did not open: open=%t err=%v", open, err)
+	}
+	focusTrapped, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => { const dialog = document.querySelector("#gallery-modal-dialog"); document.querySelector(".site-brand")?.focus(); return dialog.contains(document.activeElement); })()`))
+	if err != nil || !focusTrapped {
+		t.Fatalf("gallery dialog did not contain focus: trapped=%t err=%v", focusTrapped, err)
+	}
+	if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+		t.Fatalf("press Escape for gallery dialog: %v", err)
+	}
+	closed, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector("#gallery-modal-dialog").open`))
+	if err != nil || !closed {
+		t.Fatalf("gallery dialog did not close on Escape: closed=%t err=%v", closed, err)
+	}
+	err = chromedp.Do(ctx,
+		chromedp.Click(`[data-js-dialog-open="gallery-modal-dialog"]`),
+		chromedp.Click(`#gallery-modal-dialog [data-js-dialog-close]`),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector("#gallery-modal-dialog").open`))
+	if err != nil || !closed {
+		t.Fatalf("gallery dialog did not close from its cancel action: closed=%t err=%v", closed, err)
+	}
+	if err := chromedp.Do(ctx, chromedp.Click(`[data-js-dialog-open="gallery-modal-dialog"]`)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector("#gallery-modal-dialog").dispatchEvent(new MouseEvent("click", {bubbles:true}))`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector("#gallery-modal-dialog").open`))
+	if err != nil || !closed {
+		t.Fatalf("gallery dialog did not close on backdrop: closed=%t err=%v", closed, err)
+	}
+}
+
 func TestLayoutStressValuesAndUIStates(t *testing.T) {
 	ctx := newBrowserWithTimeout(t, false, 60*time.Second)
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(320, 640), chromedp.Navigate(baseURL+"/search?q=__e2e_empty_search_9f8c__")); err != nil {
 		t.Fatal(err)
 	}
-	emptyCount, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.querySelectorAll("ul.templates li").length`))
+	emptyCount, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.querySelectorAll("ul.grid li").length`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -890,7 +1444,7 @@ func TestLayoutStressValuesAndUIStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	stressState, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(() => {
-			const list = document.querySelector("ul.templates");
+			const list = document.querySelector("ul.grid");
 			if (!list) return "missing list";
 			const onion = "a".repeat(56) + ".onion";
 			const token = "t".repeat(64);

@@ -33,7 +33,7 @@ var cacheTableColumns = map[string][]string{
 	"security_reports":  {"tracking_id", "security_id", "token_hash", "body_enc", "body_alg", "contact_enc", "severity", "component", "status", "researcher_comment", "disclosure_date", "credit_pref", "credit_name", "cve_requested", "created_at", "updated_at", "token_last_used", "closed_at"},
 	"security_thanks":   {"tracking_id", "credit", "severity", "disclosed_on"},
 	"owners":            {"id", "created_at", "last_seen_at"},
-	"api_tokens":        {"id", "owner_id", "kind", "name", "token_hash", "token_prefix", "token_last4", "token_enc", "created_at", "rotated_at", "expires_at", "last_used_at", "revoked_at", "revoked_reason"},
+	"api_tokens":        {"id", "owner_id", "kind", "scope", "name", "token_hash", "token_prefix", "token_last4", "token_enc", "created_at", "rotated_at", "expires_at", "last_used_at", "revoked_at", "revoked_reason"},
 	"ip_blocks":         {"ip", "cidr", "type", "reason", "blocked_at", "expires_at", "offense_count", "auto_blocked"},
 }
 
@@ -133,6 +133,20 @@ func openRemoteSQLiteCache(ctx context.Context, remote *sql.DB, remoteDSN string
 			return err
 		}
 		if err := createSchema(ctx, tx); err != nil {
+			return err
+		}
+		if ownerTokenIDColumn == "public_id" {
+			if err := ensureColumn(ctx, tx, "api_tokens", "public_id", "TEXT"); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id)"); err != nil {
+				return err
+			}
+		}
+		if err := ensureColumn(ctx, tx, "api_tokens", "scope", "TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS ip_blocks (
@@ -237,7 +251,7 @@ func (c *remoteSQLiteCache) syncNowWithPolicy(ctx context.Context, keepDirtyOnFe
 func (c *remoteSQLiteCache) fetchSnapshot(ctx context.Context) (map[string][][]any, error) {
 	rowsByTable := make(map[string][][]any, len(cacheTables))
 	for _, table := range cacheTables {
-		columns, ok := cacheTableColumns[table]
+		columns, ok := c.cacheColumns(table)
 		if !ok || len(columns) == 0 {
 			return nil, fmt.Errorf("local cache table %s has no declared columns", table)
 		}
@@ -302,7 +316,7 @@ func (c *remoteSQLiteCache) applySnapshot(ctx context.Context, rowsByTable map[s
 	stamp := syncedAt.UTC().Format(time.RFC3339Nano)
 	return writeWithDB(ctx, c.writer, true, "atomic local cache reconciliation", func(tx *sql.Tx) error {
 		for _, table := range cacheTables {
-			columns, ok := cacheTableColumns[table]
+			columns, ok := c.cacheColumns(table)
 			if !ok || len(columns) == 0 {
 				return fmt.Errorf("local cache table %s has no declared columns", table)
 			}
@@ -327,6 +341,20 @@ func (c *remoteSQLiteCache) applySnapshot(ctx context.Context, rowsByTable map[s
 		_, err := tx.ExecContext(ctx, "INSERT INTO cache_metadata(name, value) VALUES ('dirty', '0') ON CONFLICT(name) DO UPDATE SET value = excluded.value")
 		return err
 	})
+}
+
+func (c *remoteSQLiteCache) cacheColumns(table string) ([]string, bool) {
+	columns, ok := cacheTableColumns[table]
+	if !ok {
+		return nil, false
+	}
+	result := append([]string(nil), columns...)
+	if table == "api_tokens" {
+		if ownerTokenIDColumn == "public_id" {
+			result = append(result, "public_id")
+		}
+	}
+	return result, true
 }
 
 func quoteSQLIdentifiers(values []string) []string {

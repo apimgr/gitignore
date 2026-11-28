@@ -18,7 +18,7 @@ func TestListItemsExposeStableLabels(t *testing.T) {
 }
 
 func TestMainMenuCoversCLICommandsInHelpOrder(t *testing.T) {
-	want := []string{"list", "search", "categories", "category", "get", "combine", "stats"}
+	want := []string{"list", "search", "categories", "category", "get", "combine", "stats", "status"}
 	items := mainMenuItems(i18n.DefaultLang)
 	if len(items) < len(want) {
 		t.Fatalf("main menu has %d items; want at least %d", len(items), len(want))

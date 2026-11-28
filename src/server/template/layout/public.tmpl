@@ -15,7 +15,7 @@
 <button type="submit" class="site-banner-close" aria-label="{{t $.Lang "announcements.dismiss"}}">×</button>
 </form>{{end}}</aside>{{end}}
 {{template "toast" .}}
-{{if .FlashKey}}<div class="flash-message flash-{{.FlashType}}" data-type="{{.FlashType}}" role="{{if or (eq .FlashType "warning") (eq .FlashType "error")}}alert{{else}}status{{end}}">{{t .Lang .FlashKey}}</div>{{end}}
+{{if .FlashKey}}<div class="alert alert-{{.FlashType}}" data-js-flash data-type="{{.FlashType}}" role="{{if or (eq .FlashType "warning") (eq .FlashType "error")}}alert{{else}}status{{end}}">{{t .Lang .FlashKey}}</div>{{end}}
 {{.TrackingNoscript}}
 {{template "header" .}}
 <main id="main-content">{{template "content" .}}</main>

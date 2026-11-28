@@ -36,7 +36,7 @@ func text(key string, values ...interface{}) string {
 // template-name list for the combine smart-detection path.
 var knownCommands = map[string]bool{
 	"list": true, "search": true, "categories": true, "category": true,
-	"stats": true, "get": true, "template": true, "combine": true, "help": true,
+	"stats": true, "get": true, "template": true, "combine": true, "status": true, "help": true,
 }
 
 // Dispatch routes positional args (post-flag-parsing) to the matching
@@ -70,6 +70,8 @@ func Dispatch(c *api.Client, p *output.Printer, format string, args []string) in
 		return CmdCategory(c, p, format, rest[0])
 	case "stats":
 		return CmdStats(c, p, format)
+	case "status":
+		return CmdStatus(c, p)
 	case "get", "template":
 		if len(rest) == 0 {
 			p.ErrorText(text("cli.client.command.template_name_required", "command", first))

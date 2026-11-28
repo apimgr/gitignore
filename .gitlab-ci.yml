@@ -9,7 +9,7 @@ variables:
   GOFLAGS: "-buildvcs=false"
   GOTOOLCHAIN: auto
   GOTELEMETRY: "off"
-  GO_IMAGE: "casjaysdev/go@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a"
+  GO_IMAGE: "casjaysdev/go:latest"
   GIT_DEPTH: "0"
   GOMODCACHE: "$CI_PROJECT_DIR/.go/pkg/mod"
   GOCACHE: "$CI_PROJECT_DIR/.go/build-cache"
@@ -70,6 +70,7 @@ lint:
   stage: test
   image: "$GO_IMAGE"
   script:
+    - ./tests/stylelint.sh
     - go vet ./...
     - staticcheck ./...
   rules:
@@ -129,8 +130,8 @@ workflow-policy:
         echo "ERROR: GitLab container images must be pinned by digest" >&2
         exit 1
       fi
-      if grep -nE 'casjaysdev/go:latest' Jenkinsfile; then
-        echo "ERROR: Jenkins Go image must be pinned by digest" >&2
+      if ! grep -q 'casjaysdev/go:latest' Jenkinsfile || grep -q 'casjaysdev/go@sha256:' Jenkinsfile; then
+        echo "ERROR: Jenkins must use the maintained casjaysdev/go:latest toolchain image" >&2
         exit 1
       fi
       if grep -RnE '^[[:space:]]*uses:' .github/workflows .gitea/workflows .forgejo/workflows 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)'; then

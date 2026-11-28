@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/apimgr/gitignore/src/config"
@@ -99,5 +100,15 @@ func TestHandleDebugTemplates(t *testing.T) {
 	}
 	if payload["data"] == nil {
 		t.Errorf("expected non-nil stats data")
+	}
+}
+
+func TestHandleDebugComponentsRendersGallery(t *testing.T) {
+	s := newTestPageServer()
+	request := httptest.NewRequest(http.MethodGet, "/debug/components", nil)
+	response := httptest.NewRecorder()
+	s.handleDebugComponents(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `class="btn btn-primary"`) || !strings.Contains(response.Body.String(), `class="tile tile-sm"`) {
+		t.Fatalf("component gallery response status=%d body=%s", response.Code, response.Body.String())
 	}
 }

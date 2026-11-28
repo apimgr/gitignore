@@ -185,8 +185,18 @@ func (c *Client) Search(q string) ([]string, error) {
 		return nil, err
 	}
 	var names []string
-	if err := json.Unmarshal(env.Data, &names); err != nil {
+	if err := json.Unmarshal(env.Data, &names); err == nil {
+		return names, nil
+	}
+	var results []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(env.Data, &results); err != nil {
 		return nil, fmt.Errorf("%s", c.text("cli.client.api.decode_search_failed", "error", err))
+	}
+	names = make([]string, len(results))
+	for i, result := range results {
+		names[i] = result.Name
 	}
 	return names, nil
 }

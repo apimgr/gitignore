@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -798,11 +799,16 @@ func writeIncrementalBackup(cfg *config.ServerConfig, sources []backupSource, di
 	}
 	tempPath := temp.Name() + filepath.Ext(path)
 	if err := temp.Close(); err != nil {
-		_ = os.Remove(temp.Name())
-		return err
+		return errors.Join(err, os.Remove(temp.Name()))
 	}
-	_ = os.Remove(temp.Name())
-	defer os.Remove(tempPath)
+	if err := os.Remove(temp.Name()); err != nil {
+		return fmt.Errorf("remove incremental backup placeholder: %w", err)
+	}
+	defer func() {
+		if err := os.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("remove temporary incremental backup: %w", err))
+		}
+	}()
 	if err := os.WriteFile(tempPath, archive, 0o600); err != nil {
 		return err
 	}
@@ -846,7 +852,7 @@ func writeBackupArchive(path string, sources []backupSource, password string, sn
 	return nil
 }
 
-func writeVerifiedBackupExclusive(path string, archive []byte, password string, limits config.RestoreConfig) error {
+func writeVerifiedBackupExclusive(path string, archive []byte, password string, limits config.RestoreConfig) (returnErr error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -857,11 +863,16 @@ func writeVerifiedBackupExclusive(path string, archive []byte, password string, 
 	}
 	tempPath := temp.Name() + filepath.Ext(path)
 	if err := temp.Close(); err != nil {
-		_ = os.Remove(temp.Name())
-		return err
+		return errors.Join(err, os.Remove(temp.Name()))
 	}
-	_ = os.Remove(temp.Name())
-	defer os.Remove(tempPath)
+	if err := os.Remove(temp.Name()); err != nil {
+		return fmt.Errorf("remove backup placeholder: %w", err)
+	}
+	defer func() {
+		if err := os.Remove(tempPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("remove temporary verified backup: %w", err))
+		}
+	}()
 	if err := os.WriteFile(tempPath, archive, 0o600); err != nil {
 		return err
 	}
@@ -903,7 +914,9 @@ func prepareBackupSources(cfg *config.ServerConfig, configDir, dataDir string) (
 		return nil, func() {}, err
 	}
 	cleanup := func() {
-		_ = os.RemoveAll(directory)
+		if err := os.RemoveAll(directory); err != nil {
+			log.Printf("backup temporary directory cleanup failed")
+		}
 	}
 	// App secrets are exported from the active database independently of its
 	// storage driver. Remote databases without a local cache still need these
@@ -913,13 +926,13 @@ func prepareBackupSources(cfg *config.ServerConfig, configDir, dataDir string) (
 		Value     string `json:"value"`
 		UpdatedAt string `json:"updated_at"`
 	}
-	if err := db.Read(context.Background(), func(ctx context.Context, conn *sql.DB) error {
+	if err := db.Read(context.Background(), func(ctx context.Context, conn *sql.DB) (queryErr error) {
 		rows, err := conn.QueryContext(ctx, "SELECT name, value, COALESCE(updated_at, '') FROM app_secrets WHERE name IN (?, ?, ?, ?, ?, ?)",
 			"installation_secret", "installation_secret_previous", "cookie_signing_key", "cookie_signing_key_previous", "csrf_token_secret", "csrf_token_secret_previous")
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { queryErr = errors.Join(queryErr, rows.Close()) }()
 		for rows.Next() {
 			var secret struct {
 				Name      string `json:"name"`
@@ -1383,7 +1396,7 @@ func verifyBackupFileWithLimits(backupFile, password string, limits config.Resto
 	return nil
 }
 
-func verifySQLiteIntegrity(path string) error {
+func verifySQLiteIntegrity(path string) (returnErr error) {
 	failure := errors.New(cliText("cli.main.backup_integrity_failed"))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -1391,12 +1404,20 @@ func verifySQLiteIntegrity(path string) error {
 	if err != nil {
 		return failure
 	}
-	defer database.Close()
+	defer func() {
+		if err := database.Close(); err != nil {
+			returnErr = errors.Join(returnErr, failure, err)
+		}
+	}()
 	rows, err := database.QueryContext(ctx, "PRAGMA integrity_check")
 	if err != nil {
 		return failure
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			returnErr = errors.Join(returnErr, failure, err)
+		}
+	}()
 	count := 0
 	for rows.Next() {
 		var result string

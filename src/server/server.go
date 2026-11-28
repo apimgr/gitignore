@@ -592,6 +592,8 @@ func (s *Server) setupMiddleware() {
 	// never replaces authentication — a risk signal only, fail-open on any
 	// lookup gap. No-op when GeoIP is disabled or no country database is loaded.
 	s.router.Use(s.geoipMiddleware)
+	// Bearer scope checks run after GeoIP and before API handlers (AI.md PART 8).
+	s.router.Use(s.tokenScopeMiddleware)
 
 	// Record HTTP request metrics (AI.md PART 20)
 	s.router.Use(s.metricsMiddleware)
@@ -773,8 +775,8 @@ func (s *Server) setupRoutes() {
 
 	// Versioned API routes
 	s.router.Route(s.apiBasePath(), func(r chi.Router) {
-		// API info
-		r.Get("/", s.handleAPIInfo)
+		// The canonical API root has no trailing slash.
+		r.Get("/", s.handleAPIRootSlash)
 
 		// Public server information endpoints.
 		r.Get("/server/healthz", s.handleHealthz)
@@ -816,9 +818,9 @@ func (s *Server) setupRoutes() {
 
 		// Templates (plural resource noun, AI.md PART 14 "Route Naming
 		// Convention")
-		r.Get("/templates/{name}", s.handleAPITemplate)
-		r.Get("/templates/{name}.txt", s.handleAPITemplateText)
 		r.Get("/templates/{name}.json", s.handleAPITemplateJSON)
+		r.Get("/templates/{name}.txt", s.handleAPITemplateText)
+		r.Get("/templates/{name}", s.handleAPITemplate)
 		r.Get("/list", s.handleAPIList)
 		r.Get("/list.txt", s.handleAPIListText)
 		r.Get("/search", s.handleAPISearch)
@@ -843,6 +845,7 @@ func (s *Server) setupRoutes() {
 		r.Get("/cli/completion/zsh", s.handleCLICompletionZsh)
 		r.Get("/cli/completion/fish", s.handleCLICompletionFish)
 	})
+	s.router.Get(s.apiBasePath(), s.handleAPIInfo)
 
 	// gitignore.io route/API compatibility layer (unversioned, mounted
 	// alongside the versioned API — see IDEA.md "External API

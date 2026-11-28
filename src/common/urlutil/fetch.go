@@ -2,6 +2,7 @@ package urlutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -66,7 +67,7 @@ func ValidateRemoteURL(ctx context.Context, rawURL string, cfg FetchRemoteImageC
 
 // FetchRemoteImage fetches a public HTTPS image with redirect, address, size,
 // MIME, and timeout validation.
-func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageConfig) ([]byte, string, error) {
+func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageConfig) (body []byte, contentType string, returnErr error) {
 	if cfg.MaxSize <= 0 {
 		cfg.MaxSize = 10 << 20
 	}
@@ -130,11 +131,15 @@ func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageCo
 	if err != nil {
 		return nil, "", fmt.Errorf("fetching remote image")
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close remote image response: %w", err))
+		}
+	}()
 	if response.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("remote image returned HTTP %d", response.StatusCode)
 	}
-	contentType := strings.ToLower(strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]))
+	contentType = strings.ToLower(strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]))
 	allowed := false
 	for _, kind := range cfg.AllowedTypes {
 		if contentType == strings.ToLower(kind) {
@@ -145,7 +150,7 @@ func FetchRemoteImage(ctx context.Context, rawURL string, cfg FetchRemoteImageCo
 	if !allowed {
 		return nil, "", fmt.Errorf("remote image MIME type is not allowed")
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, cfg.MaxSize+1))
+	body, err = io.ReadAll(io.LimitReader(response.Body, cfg.MaxSize+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("reading remote image")
 	}

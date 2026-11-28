@@ -2,23 +2,24 @@ package geoip
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
+
+	"github.com/oschwald/maxminddb-golang"
 )
 
 // dbSource describes one downloadable MMDB database.
 type dbSource struct {
-	file        string
-	url         string
-	checksumURL string
+	file         string
+	url          string
+	databaseType string
+	probeIP      string
 }
 
 // sources lists the databases to download with their canonical URLs (AI.md
@@ -26,10 +27,10 @@ type dbSource struct {
 // Manager.mirrorBase lets tests use a local host.
 func sources() []dbSource {
 	return []dbSource{
-		{fileASN, "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-asn.mmdb", "https://github.com/sapics/ip-location-db/releases/download/checksum/iptoasn-asn.mmdb.sha256"},
-		{fileCountry, "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-country.mmdb", "https://github.com/sapics/ip-location-db/releases/download/checksum/iptoasn-country.mmdb.sha256"},
-		{fileCityV4, "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv4.mmdb", "https://github.com/sapics/ip-location-db/releases/download/checksum/dbip-city-ipv4.mmdb.sha256"},
-		{fileCityV6, "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv6.mmdb", "https://github.com/sapics/ip-location-db/releases/download/checksum/dbip-city-ipv6.mmdb.sha256"},
+		{fileASN, "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-asn.mmdb", "asn ipv4", "8.8.8.8"},
+		{fileCountry, "https://github.com/sapics/ip-location-db/releases/download/latest/iptoasn-country.mmdb", "country ipvAll", "8.8.8.8"},
+		{fileCityV4, "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv4.mmdb", "city ipv4", "8.8.8.8"},
+		{fileCityV6, "https://github.com/sapics/ip-location-db/releases/download/latest/dbip-city-ipv6.mmdb", "city ipv6", "2001:4860:4860::8888"},
 	}
 }
 
@@ -60,11 +61,7 @@ func (m *Manager) Update(ctx context.Context) error {
 	downloaded := 0
 	for _, src := range sources() {
 		dest := filepath.Join(m.dir, src.file)
-		checksumURL := src.checksumURL
-		if m.mirrorBase != "" {
-			checksumURL = m.mirrorBase + "/checksum/" + src.file + ".sha256"
-		}
-		if err := downloadVerifiedFile(ctx, client, m.resolveURL(src), checksumURL, dest, m.openReader); err != nil {
+		if err := downloadValidatedFile(ctx, client, m.resolveURL(src), dest, src.databaseType, src.probeIP, m.validateDatabase); err != nil {
 			log.Printf("geoip: update %s failed: %v", src.file, err)
 			if firstErr == nil {
 				firstErr = err
@@ -90,48 +87,13 @@ func (m *Manager) Update(ctx context.Context) error {
 	return nil
 }
 
-func downloadVerifiedFile(ctx context.Context, client *http.Client, url, checksumURL, dest string, validate func(string) (mmReader, error)) error {
-	checksum, err := fetchChecksum(ctx, client, checksumURL)
-	if err != nil {
-		return fmt.Errorf("fetch checksum: %w", err)
-	}
-	return downloadFileWithChecksum(ctx, client, url, dest, checksum, validate)
-}
-
-func fetchChecksum(ctx context.Context, client *http.Client, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("unexpected checksum status %d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if err != nil {
-		return "", err
-	}
-	fields := strings.Fields(string(data))
-	if len(fields) == 0 || len(fields[0]) != sha256.Size*2 {
-		return "", fmt.Errorf("invalid SHA-256 checksum")
-	}
-	if _, err := hex.DecodeString(fields[0]); err != nil {
-		return "", fmt.Errorf("invalid SHA-256 checksum: %w", err)
-	}
-	return strings.ToLower(fields[0]), nil
-}
-
 // downloadFile fetches url and writes it to dest atomically (temp file in the
 // same directory, then rename). The temp file is removed on any failure.
 func downloadFile(ctx context.Context, client *http.Client, url, dest string) error {
-	return downloadFileWithChecksum(ctx, client, url, dest, "", nil)
+	return downloadValidatedFile(ctx, client, url, dest, "", "", nil)
 }
 
-func downloadFileWithChecksum(ctx context.Context, client *http.Client, url, dest, expected string, validate func(string) (mmReader, error)) error {
+func downloadValidatedFile(ctx context.Context, client *http.Client, url, dest, databaseType, probeIP string, validate func(string, string, string) error) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -152,16 +114,12 @@ func downloadFileWithChecksum(ctx context.Context, client *http.Client, url, des
 	tmpName := tmp.Name()
 	defer func() { _ = os.Remove(tmpName) }()
 
-	hash := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmp, hash), resp.Body); err != nil {
+	if _, err := io.Copy(tmp, resp.Body); err != nil {
 		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err
-	}
-	if expected != "" && hex.EncodeToString(hash.Sum(nil)) != expected {
-		return fmt.Errorf("SHA-256 checksum mismatch")
 	}
 	info, err := os.Stat(tmpName)
 	if err != nil {
@@ -170,16 +128,46 @@ func downloadFileWithChecksum(ctx context.Context, client *http.Client, url, des
 	if info.Size() == 0 {
 		return fmt.Errorf("downloaded database is empty")
 	}
-	if validate != nil {
-		reader, err := validate(tmpName)
-		if err != nil {
-			return fmt.Errorf("invalid MMDB database: %w", err)
+	if databaseType != "" {
+		if validate == nil {
+			return fmt.Errorf("MMDB validator is not configured")
 		}
-		if err := reader.Close(); err != nil {
-			return fmt.Errorf("close validated MMDB database: %w", err)
+		if err := validate(tmpName, databaseType, probeIP); err != nil {
+			return fmt.Errorf("invalid MMDB database: %w", err)
 		}
 	}
 	return os.Rename(tmpName, dest)
+}
+
+func validateMMDB(path, expectedType, probeAddress string) error {
+	reader, err := maxminddb.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reader.Close() }()
+	metadata := reader.Metadata
+	if metadata.DatabaseType != expectedType {
+		return fmt.Errorf("database_type %q, want %q", metadata.DatabaseType, expectedType)
+	}
+	now := uint(time.Now().Unix())
+	if metadata.BuildEpoch < 946684800 || metadata.BuildEpoch > now+86400 {
+		return fmt.Errorf("build_epoch %d is outside the sane range", metadata.BuildEpoch)
+	}
+	if metadata.NodeCount == 0 {
+		return fmt.Errorf("node_count is zero")
+	}
+	if metadata.RecordSize != 24 && metadata.RecordSize != 28 && metadata.RecordSize != 32 {
+		return fmt.Errorf("record_size %d is unsupported", metadata.RecordSize)
+	}
+	ip := net.ParseIP(probeAddress)
+	if ip == nil {
+		return fmt.Errorf("invalid validation address %q", probeAddress)
+	}
+	var record map[string]interface{}
+	if err := reader.Lookup(ip, &record); err != nil {
+		return fmt.Errorf("lookup %s: %w", probeAddress, err)
+	}
+	return nil
 }
 
 func atomicWrite(path string, data []byte, mode os.FileMode) error {

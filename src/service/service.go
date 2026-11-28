@@ -706,17 +706,24 @@ func isNonLoginShell(username string) bool {
 	if err != nil {
 		return false
 	}
-	defer file.Close()
-	for scanner := bufio.NewScanner(file); scanner.Scan(); {
+	var nonLogin bool
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
 		fields := strings.Split(scanner.Text(), ":")
 		if len(fields) != 7 || fields[0] != username {
 			continue
 		}
 		shell := strings.ToLower(strings.TrimSpace(fields[6]))
 		base := filepath.Base(shell)
-		return base == "nologin" || base == "false"
+		nonLogin = base == "nologin" || base == "false"
+		break
 	}
-	return false
+	scanErr := scanner.Err()
+	closeErr := file.Close()
+	if scanErr != nil || closeErr != nil {
+		return false
+	}
+	return nonLogin
 }
 
 // ensureMacOSServiceUser creates the dedicated macOS service account via

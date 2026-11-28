@@ -107,6 +107,51 @@ func TestCmdStatsTextAndJSON(t *testing.T) {
 	}
 }
 
+func TestCmdStatusSuccessAndFailure(t *testing.T) {
+	p := output.New(false)
+	t.Run("healthy server", func(t *testing.T) {
+		c := newTestClientAndPrinter(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/server/healthz" {
+				t.Errorf("health path = %q", r.URL.Path)
+			}
+			if r.Header.Get("Authorization") != "Bearer linked-token" {
+				t.Errorf("authorization = %q", r.Header.Get("Authorization"))
+			}
+			w.WriteHeader(http.StatusOK)
+		})
+		c.Token = "linked-token"
+		previous := os.Stdout
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stdout = writer
+		got := CmdStatus(c, p)
+		_ = writer.Close()
+		os.Stdout = previous
+		result, err := io.ReadAll(reader)
+		_ = reader.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != output.ExitSuccess {
+			t.Errorf("CmdStatus() = %d, want ExitSuccess", got)
+		}
+		if !strings.Contains(string(result), "Server health check passed") {
+			t.Errorf("CmdStatus() output = %q, want healthy status", result)
+		}
+	})
+	t.Run("unhealthy server", func(t *testing.T) {
+		c := newTestClientAndPrinter(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"ok":false,"error":"unavailable"}`)
+		})
+		if got := CmdStatus(c, p); got != output.ExitGeneral {
+			t.Errorf("CmdStatus() with 503 = %d, want ExitGeneral", got)
+		}
+	})
+}
+
 func TestCmdGetTemplateEmptyNameReturnsUsage(t *testing.T) {
 	p := output.New(false)
 	c := api.New("http://unused.invalid")
@@ -203,7 +248,7 @@ func TestPrintHelpAndVersion(t *testing.T) {
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"gitignore-cli 1.2.3", "Commands:", "--server URL", "gitignore-cli 1.2.3 (abc123)", "Built: today", "Go:", "OS/Arch:"} {
+	for _, want := range []string{"gitignore-cli 1.2.3", "Commands:", "status", "--server URL", "gitignore-cli 1.2.3 (abc123)", "Built: today", "Go:", "OS/Arch:"} {
 		if !strings.Contains(output.String(), want) {
 			t.Errorf("help/version output missing %q", want)
 		}

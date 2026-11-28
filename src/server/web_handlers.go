@@ -14,6 +14,7 @@ import (
 	"github.com/apimgr/gitignore/src/common/i18n"
 	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/db"
+	graphiqltheme "github.com/apimgr/gitignore/src/graphql"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -634,7 +635,7 @@ func (s *Server) handleGraphiQLPage(w http.ResponseWriter, r *http.Request) {
 	lang := i18n.LangFromContext(r.Context())
 	s.renderPage(w, r, "graphql_ui", PageData{
 		Title:       i18n.Translate(lang, "help.graphql_description"),
-		PageCSS:     []string{s.requestPath(r, "/static/vendor/graphiql/graphiql.min.css"), s.requestPath(r, "/static/vendor/graphiql/graphiql-custom.css")},
+		PageCSS:     []string{s.requestPath(r, "/static/vendor/graphiql/graphiql.min.css"), s.generatedCSSPath(r, "graphql-theme.css", graphiqltheme.ThemeCSS())},
 		PageScripts: []string{s.requestPath(r, "/static/vendor/graphiql/react.production.min.js"), s.requestPath(r, "/static/vendor/graphiql/react-dom.production.min.js"), s.requestPath(r, "/static/vendor/graphiql/graphiql.min.js"), s.requestPath(r, "/static/vendor/graphiql/graphiql-init.js")},
 		Data:        map[string]interface{}{"endpoint": s.requestPath(r, s.apiBasePath()+"/server/graphql")},
 	})

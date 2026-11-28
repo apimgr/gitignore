@@ -19,8 +19,13 @@ func TestConfiguredAPIVersionIsUsedByRouterAndDiscovery(t *testing.T) {
 	cfg.Server.Token = "adm_testtoken0123456789012345678901234567"
 	cfg.Server.APIVersion = "v9"
 	s := New(&ServerOptions{Version: "test", Cfg: cfg})
+	templates, err := tmpl.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.config.Templates = templates
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v9/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v9", nil)
 	rec := httptest.NewRecorder()
 	s.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -30,7 +35,14 @@ func TestConfiguredAPIVersionIsUsedByRouterAndDiscovery(t *testing.T) {
 		t.Errorf("API info did not advertise configured version: %s", rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/v9/", nil)
+	rec = httptest.NewRecorder()
+	s.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/api/v9" {
+		t.Errorf("configured API trailing slash status=%d location=%q, want 301 to /api/v9", rec.Code, rec.Header().Get("Location"))
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1", nil)
 	rec = httptest.NewRecorder()
 	s.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {

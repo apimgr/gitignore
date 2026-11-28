@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -217,14 +218,23 @@ func main() {
 	}
 	if updateAction == "check" {
 		if updateResult.Available {
-			fmt.Fprintf(os.Stdout, "CLI update %s is available. Run %s --update yes to install it.\n", updateResult.Version, cmd.BinaryName)
+			if _, err := fmt.Fprintf(os.Stdout, "CLI update %s is available. Run %s --update yes to install it.\n", updateResult.Version, cmd.BinaryName); err != nil {
+				log.Printf("could not write CLI update status: %v", err)
+				os.Exit(output.ExitGeneral)
+			}
 		} else {
-			fmt.Fprintln(os.Stdout, "No CLI update is available.")
+			if _, err := fmt.Fprintln(os.Stdout, "No CLI update is available."); err != nil {
+				log.Printf("could not write CLI update status: %v", err)
+				os.Exit(output.ExitGeneral)
+			}
 		}
 		os.Exit(output.ExitSuccess)
 	}
 	if updateAction == "yes" && !updateResult.Installed {
-		fmt.Fprintln(os.Stdout, "No CLI update is available.")
+		if _, err := fmt.Fprintln(os.Stdout, "No CLI update is available."); err != nil {
+			log.Printf("could not write CLI update status: %v", err)
+			os.Exit(output.ExitGeneral)
+		}
 		os.Exit(output.ExitSuccess)
 	}
 

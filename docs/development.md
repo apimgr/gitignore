@@ -50,7 +50,7 @@ This target runs `go vet`, `staticcheck`, `govulncheck`, ShellCheck and shfmt fo
 ./tests/e2e.sh
 ```
 
-Each run removes its temporary Go caches by default. For repeat runs, set `PROJECT_E2E_CACHE_DIR` to a project-scoped temporary directory; the runner reuses its Go build and module caches there while keeping each run's database, logs, and browser artifacts separate:
+Each run removes its temporary Go caches by default. For repeat runs, set `PROJECT_E2E_CACHE_DIR` to a real directory directly under `${TMPDIR:-/tmp}/{project_org}` whose name starts with `{internal_name}-`. The runner rejects traversal and symlink paths, reuses its Go build and module caches there, and keeps each run's database, logs, and browser artifacts separate:
 
 ```sh
 cache_parent="${TMPDIR:-/tmp}/apimgr"

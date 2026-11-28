@@ -1,6 +1,6 @@
 {{define "content"}}
 <h1>{{t .Lang "nav.categories"}}</h1>
-<ul class="templates">
+<ul class="grid">
 {{range .Data.categories}}<li><a href="{{path "/list"}}?category={{.}}">{{.}}</a></li>{{end}}
 </ul>
 {{end}}

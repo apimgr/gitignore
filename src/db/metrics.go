@@ -342,6 +342,10 @@ type instrumentedTx struct {
 	ctx   context.Context
 }
 
+type legacyConnBeginner interface {
+	Begin() (driver.Tx, error)
+}
+
 func (c *instrumentedConn) Begin() (driver.Tx, error) {
 	return c.BeginTx(context.Background(), driver.TxOptions{})
 }
@@ -352,8 +356,11 @@ func (c *instrumentedConn) BeginTx(ctx context.Context, opts driver.TxOptions) (
 	if beginner, ok := c.Conn.(driver.ConnBeginTx); ok {
 		tx, err = beginner.BeginTx(ctx, opts)
 	} else {
-		//lint:ignore SA1019 Some drivers implement only the required legacy Begin method.
-		tx, err = c.Conn.Begin()
+		legacyBeginner, ok := c.Conn.(legacyConnBeginner)
+		if !ok {
+			return nil, errors.New("database driver does not support legacy transactions")
+		}
+		tx, err = legacyBeginner.Begin()
 	}
 	if err != nil {
 		return nil, err

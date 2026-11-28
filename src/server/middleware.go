@@ -486,7 +486,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		}
 
 		csp := applyCSPConfig(s.trackingCSP(r, s.apiBasePath()), web.CSP)
-		if csp != "" && (strings.EqualFold(web.CSP.Mode, "report-only") || mode.IsAppModeDev() && !(strings.EqualFold(web.CSP.Mode, "enforce") && config.IsConfigValueSet("web.csp.mode"))) {
+		reportOnly := strings.EqualFold(web.CSP.Mode, "report-only")
+		usesDefaultDevelopmentMode := !strings.EqualFold(web.CSP.Mode, "enforce") || !config.IsConfigValueSet("web.csp.mode")
+		if csp != "" && (reportOnly || mode.IsAppModeDev() && usesDefaultDevelopmentMode) {
 			h.Set("Content-Security-Policy-Report-Only", csp)
 		} else if csp != "" {
 			h.Set("Content-Security-Policy", csp)
@@ -1050,5 +1052,41 @@ func (s *Server) geoipMiddleware(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(w, r)
+	})
+}
+
+// tokenScopeMiddleware enforces native API bearer validity and method scope
+// after the GeoIP gate. Public routes remain anonymous without a bearer; MCP
+// and compatibility routes enforce their own credential rules.
+func (s *Server) tokenScopeMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiBase := s.apiBasePath()
+		if (r.URL.Path != apiBase && !strings.HasPrefix(r.URL.Path, apiBase+"/")) || r.URL.Path == "/api/mcp" || strings.HasSuffix(r.URL.Path, "/server/mcp") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		header := strings.TrimSpace(r.Header.Get("Authorization"))
+		raw, ok := parseBearerHeader(header)
+		if !ok {
+			parts := strings.Fields(header)
+			if len(parts) > 0 && strings.EqualFold(parts[0], "Bearer") {
+				s.sendBearerError(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		identity, err := s.AuthenticateBearerToken(raw)
+		if err != nil {
+			s.sendBearerError(w, r)
+			return
+		}
+		if tokenScopeAllows(identity.Scope, r.Method) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+		w.Header().Set("Cache-Control", "private, no-store")
+		sendAPIResponseErrorLocalized(w, r, "FORBIDDEN")
 	})
 }

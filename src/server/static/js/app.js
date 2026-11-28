@@ -44,6 +44,30 @@ function completeBootRender() {
   window.clearTimeout(bootRecoveryTimer);
 }
 
+document.querySelectorAll('[data-js-indeterminate]').forEach(function (input) {
+  input.indeterminate = true;
+});
+
+document.querySelectorAll('[data-js-dialog-open]').forEach(function (button) {
+  button.addEventListener('click', function () {
+    var dialog = document.getElementById(button.dataset.jsDialogOpen);
+    if (dialog && typeof dialog.showModal === 'function') dialog.showModal();
+  });
+});
+
+document.querySelectorAll('dialog.modal [data-js-dialog-close]').forEach(function (button) {
+  button.addEventListener('click', function () {
+    var dialog = button.closest('dialog');
+    if (dialog && dialog.open) dialog.close();
+  });
+});
+
+document.querySelectorAll('dialog.modal').forEach(function (dialog) {
+  dialog.addEventListener('click', function (event) {
+    if (event.target === dialog) dialog.close();
+  });
+});
+
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', completeBootRender, { once: true });
 } else {
@@ -53,29 +77,17 @@ if (document.readyState === 'loading') {
 // ============================================================================
 // Theme toggle
 // ============================================================================
-// Cycle order matches the three server-rendered theme classes.
-var THEME_ORDER = ['dark', 'light', 'auto'];
-
-function currentTheme() {
-  var cls = document.documentElement.className || '';
-  var match = cls.match(/theme-(dark|light|auto)/);
-  return match ? match[1] : 'dark';
-}
-
-function setTheme(theme) {
-	document.documentElement.classList.remove('theme-dark', 'theme-light', 'theme-auto');
-	document.documentElement.classList.add('theme-' + theme);
-  document.cookie = 'theme=' + theme + '; path=/; max-age=31536000; SameSite=Lax';
-  var label = document.querySelector('.theme-label');
-  if (label) {
-    label.textContent = theme;
-  }
-}
-
-function cycleTheme() {
-  var next = (THEME_ORDER.indexOf(currentTheme()) + 1) % THEME_ORDER.length;
-  setTheme(THEME_ORDER[next]);
-}
+// Preview the next theme while the server-backed form submission completes.
+var themeCycle = ['dark', 'light', 'auto'];
+document.querySelectorAll('.theme-toggle-form').forEach(function (form) {
+  form.addEventListener('submit', function () {
+    var html = document.documentElement;
+    var current = html.classList.contains('theme-dark') ? 'dark' : html.classList.contains('theme-light') ? 'light' : 'auto';
+    var next = themeCycle[(themeCycle.indexOf(current) + 1) % themeCycle.length];
+    html.classList.remove('theme-dark', 'theme-light', 'theme-auto');
+    html.classList.add('theme-' + next);
+  });
+});
 
 // The checkbox and labels provide the complete no-JavaScript menu. This
 // enhancement adds keyboard operation, focus containment, and desktop overflow
@@ -83,7 +95,7 @@ function cycleTheme() {
 var navCheckbox = document.querySelector('.nav-checkbox');
 var navPanel = document.querySelector('.nav-panel');
 var navToggle = document.querySelector('.nav-toggle');
-var navClose = document.querySelector('.nav-close');
+var navClose = document.querySelector('[data-js-nav-close]');
 var navLinks = document.querySelector('.nav-links');
 
 if (navCheckbox && navPanel && navToggle && navClose) {
@@ -165,17 +177,6 @@ if (navCheckbox && navPanel && navToggle && navClose) {
   }
 }
 
-document.querySelectorAll('[data-action="theme-toggle"]').forEach(function (btn) {
-  btn.addEventListener('click', cycleTheme);
-  // Enter and Space cycle the theme for keyboard users.
-  btn.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      cycleTheme();
-    }
-  });
-});
-
 document.querySelectorAll('.site-banner-dismiss').forEach(function (form) {
   form.addEventListener('submit', function (event) {
     if (!window.fetch || !window.URLSearchParams) return;
@@ -231,7 +232,7 @@ function dismissToast(id) {
 }
 
 function renderToast(message, type, duration) {
-  var container = document.getElementById('toast-container');
+  var container = document.querySelector('.toast-container');
   if (!container) return null;
   var id = ++toastSequence;
   var toast = document.createElement('div');
@@ -263,10 +264,6 @@ function renderToast(message, type, duration) {
   function startTimer() {
     if (entry.remaining <= 0 || entry.timer) return;
     entry.started = Date.now();
-    toast.style.setProperty('--toast-duration', entry.remaining + 'ms');
-    progress.style.animation = 'none';
-    void progress.offsetHeight;
-    progress.style.animation = '';
     entry.timer = window.setTimeout(function () { dismissToast(id); }, entry.remaining);
   }
   function pauseTimer() {
@@ -314,7 +311,7 @@ document.addEventListener('keydown', function (event) {
 window.showToast = showToast;
 window.dismissToast = dismissToast;
 
-var flashMessage = document.querySelector('.flash-message');
+var flashMessage = document.querySelector('[data-js-flash]');
 if (flashMessage) {
   showToast(flashMessage.textContent || '', flashMessage.dataset.type || 'success');
   flashMessage.remove();
@@ -339,11 +336,12 @@ if ('serviceWorker' in navigator) {
   });
 
   function showUpdatePrompt(worker) {
-    if (document.querySelector('.update-banner')) return;
+    if (document.querySelector('[data-js-update]')) return;
     waitingWorker = worker;
     var labels = document.body.dataset;
     var banner = document.createElement('aside');
-    banner.className = 'update-banner';
+    banner.className = 'site-banner site-banner-info';
+    banner.setAttribute('data-js-update', '');
     banner.setAttribute('role', 'status');
     var message = document.createElement('span');
     message.textContent = labels.updateAvailable;

@@ -3,6 +3,7 @@ package logging
 import (
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -431,15 +432,15 @@ func compressFile(path string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
 	output, err := os.OpenFile(path+".gz", os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
-		return err
+		return errors.Join(err, input.Close())
 	}
 	writer := gzip.NewWriter(output)
 	_, copyErr := io.Copy(writer, input)
 	closeErr := writer.Close()
 	fileErr := output.Close()
+	inputErr := input.Close()
 	if copyErr != nil {
 		return copyErr
 	}
@@ -448,6 +449,9 @@ func compressFile(path string, mode os.FileMode) error {
 	}
 	if fileErr != nil {
 		return fileErr
+	}
+	if inputErr != nil {
+		return inputErr
 	}
 	return os.Remove(path)
 }

@@ -55,7 +55,7 @@ func TestFlashMessageSurvivesPostRedirectWithoutJavaScript(t *testing.T) {
 	redirect.AddCookie(flash)
 	get := httptest.NewRecorder()
 	handler.ServeHTTP(get, redirect)
-	if !strings.Contains(get.Body.String(), `class="flash-message flash-success"`) || !strings.Contains(get.Body.String(), "Your privacy choice was saved.") {
+	if !strings.Contains(get.Body.String(), `class="alert alert-success"`) || !strings.Contains(get.Body.String(), "Your privacy choice was saved.") {
 		t.Fatal("redirect page did not render the server-side success message")
 	}
 	cleared := false

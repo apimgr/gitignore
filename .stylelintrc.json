@@ -1,0 +1,36 @@
+{
+  "plugins": ["stylelint-declaration-strict-value"],
+  "rules": {
+    "at-rule-no-unknown": true,
+    "declaration-no-important": true,
+    "property-disallowed-list": [
+      "clear",
+      "float",
+      "left",
+      "margin-left",
+      "margin-right",
+      "padding-left",
+      "padding-right",
+      "right"
+    ],
+    "scale-unlimited/declaration-strict-value": [
+      ["color", "font-size", "/^margin/", "/^padding/", "gap", "/^border-radius/"],
+      {
+        "expandShorthand": true,
+        "ignoreAtRules": "@layer tokens",
+        "ignoreValues": [
+          "0",
+          "auto",
+          "currentColor",
+          "inherit",
+          "initial",
+          "none",
+          "normal",
+          "transparent",
+          "unset"
+        ]
+      }
+    ],
+    "selector-max-id": 0
+  }
+}

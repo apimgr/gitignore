@@ -1009,7 +1009,8 @@
         "combine_requires_names": "Utilizzo: {binary} combina NOME...",
         "get_requires_name": "Utilizzo: {binary} ottieni NOME",
         "search_requires_query": "Utilizzo: {binary} ricerca QUERY",
-        "template_name_required": "Nome modello richiesto per {command}"
+        "template_name_required": "Nome modello richiesto per {command}",
+        "status_ok": "Controllo dello stato del server completato"
       },
       "table": {
         "template": "Modello",
@@ -1026,9 +1027,9 @@
       "interactive": {
         "title": "Modalità interattiva: {binary}",
         "prompt": "Inserisci un nome di comando o modello. Digita help per ricevere aiuto o esci per uscire.",
-        "help": "Comandi: elenco, ricerca QUERY, categorie, categoria NOME, ottieni NOME, combina NOME..., statistiche, aiuto, esci"
+        "help": "Comandi: elenco, ricerca QUERY, categorie, categoria NOME, ottieni NOME, combina NOME..., statistiche, aiuto, esci, status"
       },
-      "help": "{binary} {version} - CLI per gitignore\n\nUtilizzo:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nComandi:\n  list                          Elenca tutti i nomi dei modelli\n  search QUERY                  Cerca modelli per nome o tag\n  categories                    Elenca le categorie\n  category NAME                 Elenca i modelli di una categoria\n  get NAME | template NAME       Stampa un singolo modello\n  combine NAME...                Unisci i modelli (predefinito quando gli argomenti sono nomi semplici)\n  stats                         Mostra le statistiche dei modelli del server\n\nOpzioni:\n-h, --help                             - Mostra la guida\n-v, --version                           - Mostra la versione\n--shell completions [SHELL]            - Stampa i completamenti della shell (rilevamento automatico se SHELL è omesso)\n--shell init [SHELL]                   - Stampa il comando di inizializzazione della shell (rilevamento automatico se SHELL è omesso)\n--shell help                           - Mostra la guida per l’integrazione della shell\n\n--server URL                           - URL del server (predefinito: da cli.yml)\n--config NAME                          - Nome del profilo di configurazione (predefinito: cli)\n--output {text|json|table}              - Formato di output (predefinito: text)\n--debug                                - Output di debug\n--color {auto|yes|no}                  - Output a colori (predefinito: auto)\n--lang CODE                            - Lingua dell’output (predefinita: auto)\n\nShell:\nEsegui senza argomenti per avviare la modalità interattiva.\nEsempi:\nEsempi:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - CLI per gitignore\n\nUtilizzo:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nComandi:\n  list                          Elenca tutti i nomi dei modelli\n  search QUERY                  Cerca modelli per nome o tag\n  categories                    Elenca le categorie\n  category NAME                 Elenca i modelli di una categoria\n  get NAME | template NAME       Stampa un singolo modello\n  combine NAME...                Unisci i modelli (predefinito quando gli argomenti sono nomi semplici)\n  stats                         Mostra le statistiche dei modelli del server\n  status                        Verificare lo stato del server\n\nOpzioni:\n-h, --help                             - Mostra la guida\n-v, --version                           - Mostra la versione\n--shell completions [SHELL]            - Stampa i completamenti della shell (rilevamento automatico se SHELL è omesso)\n--shell init [SHELL]                   - Stampa il comando di inizializzazione della shell (rilevamento automatico se SHELL è omesso)\n--shell help                           - Mostra la guida per l’integrazione della shell\n\n--server URL                           - URL del server (predefinito: da cli.yml)\n--config NAME                          - Nome del profilo di configurazione (predefinito: cli)\n--output {text|json|table}              - Formato di output (predefinito: text)\n--debug                                - Output di debug\n--color {auto|yes|no}                  - Output a colori (predefinito: auto)\n--lang CODE                            - Lingua dell’output (predefinita: auto)\n\nShell:\nEsegui senza argomenti per avviare la modalità interattiva.\nEsempi:\nEsempi:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "Server: {server}",
       "help_label": "Mostra aiuto",
@@ -1104,7 +1105,9 @@
           "settings": "Impostazioni",
           "settings_description": "Configura la connessione al server",
           "quit": "Esci",
-          "quit_description": "Esci dalla CLI"
+          "quit_description": "Esci dalla CLI",
+          "status": "Stato",
+          "status_description": "Verificare lo stato del server"
         }
       },
       "gui": {
@@ -1599,6 +1602,9 @@
     "create_linked": "Crea token collegato",
     "name": "Nome",
     "name_hint": "Ad esempio: client MCP",
+    "scope": "Ambito",
+    "scope_read": "Solo lettura",
+    "scope_read_write": "Lettura e scrittura",
     "expiry": "Scadenza",
     "never": "Mai",
     "days_7": "7 giorni",

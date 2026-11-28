@@ -1,6 +1,6 @@
 {{define "content"}}
 <div class="container container-md">
-<header class="page-header"><nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a href="{{path "/server/security"}}">{{t .Lang "security_page.back"}}</a></nav><h1 class="page-title">{{t .Lang "security_page.policy_title"}}</h1><p class="page-lead">{{t .Lang "security_page.policy_description"}}</p></header>
+<header class="page-header"><nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a class="nav-link" href="{{path "/server/security"}}">{{t .Lang "security_page.back"}}</a></nav><h1 class="page-title">{{t .Lang "security_page.policy_title"}}</h1><p class="page-lead">{{t .Lang "security_page.policy_description"}}</p></header>
 <section class="section-card" aria-labelledby="reporting">
 <h2 id="reporting">{{t .Lang "web.security.report"}}</h2>
 <p>{{tf .Lang "web.security_policy.email_if_unavailable" "email" .Data.email}}</p>

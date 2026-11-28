@@ -33,6 +33,7 @@ func mainMenuItems(lang string) []menuItem {
 		{id: "get", title: "cli.client.tui.menu.get", desc: "cli.client.tui.menu.get_description"},
 		{id: "combine", title: "cli.client.tui.menu.combine", desc: "cli.client.tui.menu.combine_description"},
 		{id: "stats", title: "cli.client.tui.menu.stats", desc: "cli.client.tui.menu.stats_description"},
+		{id: "status", title: "cli.client.tui.menu.status", desc: "cli.client.tui.menu.status_description"},
 		{id: "settings", title: "cli.client.tui.menu.settings", desc: "cli.client.tui.menu.settings_description"},
 		{id: "quit", title: "cli.client.tui.menu.quit", desc: "cli.client.tui.menu.quit_description"},
 	}

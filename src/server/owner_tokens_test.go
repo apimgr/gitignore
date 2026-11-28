@@ -63,13 +63,16 @@ func TestOwnerTokenIssueAuthenticateAndEncrypt(t *testing.T) {
 	if _, err := s.AuthenticateBearerToken("own_invalid"); err == nil {
 		t.Fatal("invalid token was accepted")
 	}
-	linkedRaw, linked, err := s.issueLinkedToken(primary.OwnerID, "automation", nil, time.Now().UTC(), "api", "127.0.0.1")
+	linkedRaw, linked, err := s.issueLinkedToken(primary.OwnerID, "automation", "read-write", nil, time.Now().UTC(), "api", "127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	linkedIdentity, err := s.AuthenticateBearerToken(linkedRaw)
-	if err != nil || linkedIdentity.Kind != "linked" || linkedIdentity.OwnerID != primary.OwnerID {
+	if err != nil || linkedIdentity.Kind != "linked" || linkedIdentity.Scope != "read-write" || linkedIdentity.OwnerID != primary.OwnerID {
 		t.Fatalf("linked identity = %+v, err=%v", linkedIdentity, err)
+	}
+	if !tokenScopeAllows(linkedIdentity.Scope, http.MethodDelete) || tokenScopeAllows("read", http.MethodDelete) || !tokenScopeAllows("read", http.MethodGet) || !tokenScopeAllows("global", http.MethodDelete) {
+		t.Fatal("token scope did not enforce read, read-write and global method permissions")
 	}
 	request := httptest.NewRequest(http.MethodPost, "/server/preferences/tokens", nil)
 	request.Header.Set("Authorization", "Bearer "+linkedRaw)
@@ -80,8 +83,12 @@ func TestOwnerTokenIssueAuthenticateAndEncrypt(t *testing.T) {
 	if err != nil || decrypted != primaryRaw {
 		t.Fatalf("decrypted primary token = %q, err=%v", decrypted, err)
 	}
-	if got := s.publicToken(linked, time.Now()).Masked; got == linkedRaw || !strings.HasSuffix(got, linkedRaw[len(linkedRaw)-4:]) {
+	if got := s.publicToken(linked, time.Now()).TokenMasked; got == linkedRaw || !strings.HasSuffix(got, linkedRaw[len(linkedRaw)-4:]) {
 		t.Fatalf("public token mask = %q", got)
+	}
+	linked.TokenEnc = "not decryptable"
+	if got := s.publicToken(linked, time.Now()).TokenMasked; got != maskOwnerTokenLast4(linked.TokenLast4) {
+		t.Fatalf("public token list depended on decrypting token_enc: %q", got)
 	}
 	if got := maskOwnerToken("invalid"); !strings.HasPrefix(got, "own_") {
 		t.Fatalf("invalid token mask = %q", got)
@@ -93,8 +100,12 @@ func TestOwnerTokenIssueAuthenticateAndEncrypt(t *testing.T) {
 	if s.maxLinkedTokens() != 25 {
 		t.Fatalf("default linked-token limit = %d", s.maxLinkedTokens())
 	}
-	if _, err := s.loadTokenPage(primary.OwnerID, nil, ""); err != nil {
+	page, err := s.loadTokenPage(primary.OwnerID, nil, "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if page["linkedCount"] != 1 || page["resourceCount"] != 0 || page["linked"].([]map[string]interface{})[0]["scope"] != "read-write" {
+		t.Fatalf("token page data = %+v", page)
 	}
 }
 
@@ -265,7 +276,7 @@ func TestOwnerTokenAPIIssueListLinkedActionsAndRotate(t *testing.T) {
 		t.Fatalf("token list exposed raw primary or failed: %d %s", response.Code, response.Body.String())
 	}
 
-	linkedRequest := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences/tokens", bytes.NewBufferString(`{"name":"CI","expiry":"30d"}`))
+	linkedRequest := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences/tokens", bytes.NewBufferString(`{"name":"CI","scope":"read","expires":"30d"}`))
 	linkedRequest.Header.Set("Authorization", "Bearer "+primaryRaw)
 	linkedRequest.Header.Set("Content-Type", "application/json")
 	response = httptest.NewRecorder()
@@ -275,26 +286,75 @@ func TestOwnerTokenAPIIssueListLinkedActionsAndRotate(t *testing.T) {
 	}
 	var linkedResponse struct {
 		Data struct {
-			Value string `json:"value"`
-			Token struct {
-				ID int64 `json:"id"`
-			} `json:"token"`
+			ID          string `json:"id"`
+			TokenMasked string `json:"token_masked"`
+			LinkedToken string `json:"linked_token"`
+			Scope       string `json:"scope"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &linkedResponse); err != nil {
 		t.Fatal(err)
 	}
-	linkedRaw, linkedID := linkedResponse.Data.Value, linkedResponse.Data.Token.ID
-	if linkedID <= 0 || len(linkedRaw) != 36 {
+	linkedRaw, linkedID := linkedResponse.Data.LinkedToken, linkedResponse.Data.ID
+	if !validOwnerTokenViewCard(linkedID) || len(linkedRaw) != 36 || linkedResponse.Data.Scope != "read" || linkedResponse.Data.TokenMasked == linkedRaw {
 		t.Fatalf("linked token response = %+v", linkedResponse.Data)
 	}
-	linkedPath := fmt.Sprintf("/api/v1/server/preferences/tokens/%d/reveal", linkedID)
+	readIdentity, err := s.AuthenticateBearerToken(linkedRaw)
+	if err != nil || readIdentity.Scope != "read" {
+		t.Fatalf("read-scoped linked identity = %+v, err=%v", readIdentity, err)
+	}
+	writeRequest := httptest.NewRequest(http.MethodPost, "/api/v1/server/preferences", nil)
+	writeRequest.Header.Set("Authorization", "Bearer "+linkedRaw)
+	writeResponse := httptest.NewRecorder()
+	s.router.ServeHTTP(writeResponse, writeRequest)
+	if writeResponse.Code != http.StatusForbidden || writeResponse.Header().Get("WWW-Authenticate") != `Bearer error="insufficient_scope"` {
+		t.Fatalf("read-scoped API write status/header = %d %q; want 403 insufficient_scope", writeResponse.Code, writeResponse.Header().Get("WWW-Authenticate"))
+	}
+	readRequest := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences", nil)
+	readRequest.Header.Set("Authorization", "Bearer "+linkedRaw)
+	readResponse := httptest.NewRecorder()
+	s.router.ServeHTTP(readResponse, readRequest)
+	if readResponse.Code != http.StatusOK {
+		t.Fatalf("read-scoped API GET status = %d; want 200", readResponse.Code)
+	}
+	invalidRequest := httptest.NewRequest(http.MethodGet, "/api/v1/templates/Go", nil)
+	invalidRequest.Header.Set("Authorization", "Bearer own_00000000000000000000000000000000")
+	invalidResponse := httptest.NewRecorder()
+	s.router.ServeHTTP(invalidResponse, invalidRequest)
+	if invalidResponse.Code != http.StatusUnauthorized || invalidResponse.Header().Get("WWW-Authenticate") != `Bearer realm="gitignore", error="invalid_token"` {
+		t.Fatalf("invalid bearer API status/header = %d %q; want 401 invalid_token", invalidResponse.Code, invalidResponse.Header().Get("WWW-Authenticate"))
+	}
+	mcpBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+	mcpRequest := httptest.NewRequest(http.MethodPost, "/api/v1/server/mcp", strings.NewReader(mcpBody))
+	mcpRequest.Header.Set("Authorization", "Bearer "+linkedRaw)
+	mcpRequest.Header.Set("Content-Type", "application/json")
+	mcpRequest.Header.Set("Accept", "application/json")
+	mcpRequest.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	mcpRequest.Header.Set("Mcp-Method", "initialize")
+	mcpResponse := httptest.NewRecorder()
+	s.router.ServeHTTP(mcpResponse, mcpRequest)
+	if mcpResponse.Code != http.StatusOK {
+		t.Fatalf("read-scoped MCP initialize status/body = %d %s", mcpResponse.Code, mcpResponse.Body.String())
+	}
+	compatibilityReached := false
+	compatibility := s.tokenScopeMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		compatibilityReached = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	compatRequest := httptest.NewRequest(http.MethodPost, "/api/list", nil)
+	compatRequest.Header.Set("Authorization", "Bearer "+linkedRaw)
+	compatResponse := httptest.NewRecorder()
+	compatibility.ServeHTTP(compatResponse, compatRequest)
+	if !compatibilityReached || compatResponse.Code != http.StatusNoContent {
+		t.Fatalf("compatibility route was intercepted by native token scope middleware: %d", compatResponse.Code)
+	}
+	linkedPath := fmt.Sprintf("/api/v1/server/preferences/tokens/%s/reveal", linkedID)
 	linkedAction := func(method, path string, body io.Reader) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, body)
 		request.Header.Set("Authorization", "Bearer "+primaryRaw)
 		request.Header.Set("Content-Type", "application/json")
 		routeContext := chi.NewRouteContext()
-		routeContext.URLParams.Add("id", fmt.Sprint(linkedID))
+		routeContext.URLParams.Add("id", linkedID)
 		request = request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, routeContext))
 		recorder := httptest.NewRecorder()
 		s.handleAPILinkedTokenAction(recorder, request)
@@ -304,12 +364,12 @@ func TestOwnerTokenAPIIssueListLinkedActionsAndRotate(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), linkedRaw) {
 		t.Fatalf("linked reveal status=%d body=%s", response.Code, response.Body.String())
 	}
-	response = linkedAction(http.MethodPatch, fmt.Sprintf("/api/v1/server/preferences/tokens/%d", linkedID), bytes.NewBufferString(`{"name":"CI runner","expiry":"never"}`))
-	if response.Code != http.StatusOK {
+	response = linkedAction(http.MethodPatch, fmt.Sprintf("/api/v1/server/preferences/tokens/%s", linkedID), bytes.NewBufferString(`{"name":"CI runner","expires":"never"}`))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"name": "CI runner"`) {
 		t.Fatalf("linked update status=%d body=%s", response.Code, response.Body.String())
 	}
-	response = linkedAction(http.MethodDelete, fmt.Sprintf("/api/v1/server/preferences/tokens/%d", linkedID), nil)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status": "revoked"`) {
+	response = linkedAction(http.MethodDelete, fmt.Sprintf("/api/v1/server/preferences/tokens/%s", linkedID), nil)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"status": "revoked"`) || !strings.Contains(response.Body.String(), linkedID) {
 		t.Fatalf("linked revoke status=%d body=%s", response.Code, response.Body.String())
 	}
 
@@ -322,31 +382,31 @@ func TestOwnerTokenAPIIssueListLinkedActionsAndRotate(t *testing.T) {
 	}
 	var rotateResponse struct {
 		Data struct {
-			Value string `json:"value"`
+			OwnerToken string `json:"owner_token"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &rotateResponse); err != nil {
 		t.Fatal(err)
 	}
-	if rotateResponse.Data.Value == primaryRaw {
+	if rotateResponse.Data.OwnerToken == primaryRaw {
 		t.Fatal("primary rotation did not replace the token")
 	}
-	if _, err := s.AuthenticateBearerToken(rotateResponse.Data.Value); err != nil {
+	if _, err := s.AuthenticateBearerToken(rotateResponse.Data.OwnerToken); err != nil {
 		t.Fatalf("rotated primary token is not valid: %v", err)
 	}
 	if _, err := s.AuthenticateBearerToken(primaryRaw); err == nil {
 		t.Fatal("old primary token remained valid after rotation")
 	}
 	revokeRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/server/preferences/tokens/primary", strings.NewReader(`{"confirm":"wrong"}`))
-	revokeRequest.Header.Set("Authorization", "Bearer "+rotateResponse.Data.Value)
+	revokeRequest.Header.Set("Authorization", "Bearer "+rotateResponse.Data.OwnerToken)
 	revokeRequest.Header.Set("Content-Type", "application/json")
 	revokeResponse := httptest.NewRecorder()
 	s.handleAPIPrimaryOwnerRevoke(revokeResponse, revokeRequest)
 	if revokeResponse.Code != http.StatusBadRequest {
 		t.Fatalf("invalid primary revoke status=%d body=%s", revokeResponse.Code, revokeResponse.Body.String())
 	}
-	revokeRequest = httptest.NewRequest(http.MethodDelete, "/api/v1/server/preferences/tokens/primary", strings.NewReader(fmt.Sprintf(`{"confirm":%q}`, rotateResponse.Data.Value[len(rotateResponse.Data.Value)-4:])))
-	revokeRequest.Header.Set("Authorization", "Bearer "+rotateResponse.Data.Value)
+	revokeRequest = httptest.NewRequest(http.MethodDelete, "/api/v1/server/preferences/tokens/primary", strings.NewReader(fmt.Sprintf(`{"confirm":%q}`, rotateResponse.Data.OwnerToken[len(rotateResponse.Data.OwnerToken)-4:])))
+	revokeRequest.Header.Set("Authorization", "Bearer "+rotateResponse.Data.OwnerToken)
 	revokeRequest.Header.Set("Content-Type", "application/json")
 	revokeResponse = httptest.NewRecorder()
 	s.handleAPIPrimaryOwnerRevoke(revokeResponse, revokeRequest)
@@ -372,7 +432,7 @@ func TestOwnerTokenExpiryOptions(t *testing.T) {
 	if err != nil || custom == nil || time.Unix(*custom, 0).UTC().Format(time.RFC3339) != "2026-11-23T23:59:59Z" {
 		t.Errorf("custom expiry = %v, err=%v", custom, err)
 	}
-	for _, date := range []string{"2026-11-22", "invalid"} {
+	for _, date := range []string{"2026-11-21", "invalid"} {
 		if _, err := parseOwnerTokenExpiry("custom", date, now); err == nil {
 			t.Errorf("invalid custom expiry %q was accepted", date)
 		}

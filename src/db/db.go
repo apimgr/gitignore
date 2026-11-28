@@ -23,16 +23,17 @@ import (
 )
 
 var (
-	conn             *sql.DB
-	readConn         *sql.DB
-	remoteReadConn   *sql.DB
-	sqliteConn       bool
-	localSQLitePath  string
-	localCache       *remoteSQLiteCache
-	mu               sync.RWMutex
-	securityReportMu sync.Mutex
-	criticalErrorMu  sync.RWMutex
-	criticalErrorFn  func(error)
+	conn               *sql.DB
+	readConn           *sql.DB
+	remoteReadConn     *sql.DB
+	sqliteConn         bool
+	localSQLitePath    string
+	localCache         *remoteSQLiteCache
+	mu                 sync.RWMutex
+	securityReportMu   sync.Mutex
+	criticalErrorMu    sync.RWMutex
+	criticalErrorFn    func(error)
+	ownerTokenIDColumn = "id"
 )
 
 const (
@@ -190,6 +191,7 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 		}
 		remoteOnline = false
 	}
+	tokenIDColumn := "id"
 	if remoteOnline {
 		if err := r.PingContext(pingCtx); err != nil {
 			if driverName != "libsql" || !connection.Cache.Enabled || !connection.Cache.OfflineMode {
@@ -242,6 +244,11 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 			if err := createSchema(ctx, tx); err != nil {
 				return fmt.Errorf("failed to create schema: %w", err)
 			}
+			column, err := migrateOwnerTokenPublicIDs(ctx, tx)
+			if err != nil {
+				return fmt.Errorf("failed to migrate owner token public IDs: %w", err)
+			}
+			tokenIDColumn = column
 			for _, statement := range []string{
 				"CREATE UNIQUE INDEX IF NOT EXISTS idx_security_thanks_tracking_id ON security_thanks(tracking_id)",
 				"CREATE UNIQUE INDEX IF NOT EXISTS idx_app_secrets_name ON app_secrets(name) WHERE name IS NOT NULL",
@@ -265,12 +272,19 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 			if err := ensureColumn(ctx, tx, "api_tokens", "token_last4", "TEXT NOT NULL DEFAULT ''"); err != nil {
 				return fmt.Errorf("failed to migrate owner token confirmation metadata: %w", err)
 			}
+			if err := ensureColumn(ctx, tx, "api_tokens", "scope", "TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))"); err != nil {
+				return fmt.Errorf("failed to migrate owner token scopes: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`); err != nil {
+				return fmt.Errorf("failed to migrate primary owner token scopes: %w", err)
+			}
 			return nil
 		}); err != nil {
 			_ = c.Close()
 			_ = r.Close()
 			return err
 		}
+		ownerTokenIDColumn = tokenIDColumn
 	}
 
 	conn = c
@@ -297,6 +311,16 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 		}
 		localCache = cache
 		readConn = cache.reader
+	}
+	if !remoteOnline {
+		column, err := detectOwnerTokenIDColumn(ctx, readConn)
+		if err != nil {
+			conn, readConn, remoteReadConn = nil, nil, nil
+			_ = c.Close()
+			_ = r.Close()
+			return fmt.Errorf("failed to detect cached owner token IDs: %w", err)
+		}
+		ownerTokenIDColumn = column
 	}
 	if !remoteOnline && localCache != nil {
 		if err := writeWithDB(ctx, localCache.writer, true, "initialize cached application secrets", func(tx *sql.Tx) error {
@@ -1073,9 +1097,10 @@ CREATE TABLE IF NOT EXISTS owners (
 );
 
 CREATE TABLE IF NOT EXISTS api_tokens (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	 id             TEXT PRIMARY KEY,
     owner_id       TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
     kind           TEXT NOT NULL CHECK (kind IN ('primary', 'linked')),
+    scope          TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global')),
     name           TEXT,
     token_hash     TEXT NOT NULL UNIQUE,
     token_prefix   TEXT NOT NULL,
@@ -1105,6 +1130,94 @@ func ensureColumn(ctx context.Context, c queryExecutor, table, column, definitio
 	}
 	_, err = c.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+definition)
 	return err
+}
+
+func migrateOwnerTokenPublicIDs(ctx context.Context, c queryExecutor) (string, error) {
+	rows, err := c.QueryContext(ctx, "PRAGMA table_info(api_tokens)")
+	if err != nil {
+		return "", err
+	}
+	idType := ""
+	for rows.Next() {
+		var ordinal, notNull, primaryKey int
+		var name, declaredType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&ordinal, &name, &declaredType, &notNull, &defaultValue, &primaryKey); err != nil {
+			_ = rows.Close()
+			return "", err
+		}
+		if name == "id" {
+			idType = strings.ToUpper(strings.TrimSpace(declaredType))
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	if idType == "" {
+		return "", errors.New("api_tokens.id column is missing")
+	}
+	if idType != "INTEGER" {
+		return "id", nil
+	}
+	if err := ensureColumn(ctx, c, "api_tokens", "public_id", "TEXT"); err != nil {
+		return "", err
+	}
+	rows, err = c.QueryContext(ctx, "SELECT id FROM api_tokens WHERE public_id IS NULL OR public_id = '' ORDER BY id")
+	if err != nil {
+		return "", err
+	}
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return "", err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	for _, id := range ids {
+		publicID, err := newUUIDv7(time.Now().UTC())
+		if err != nil {
+			return "", err
+		}
+		if _, err := c.ExecContext(ctx, "UPDATE api_tokens SET public_id = ? WHERE id = ?", publicID, id); err != nil {
+			return "", err
+		}
+	}
+	if _, err := c.ExecContext(ctx, "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id)"); err != nil {
+		return "", err
+	}
+	return "public_id", nil
+}
+
+func detectOwnerTokenIDColumn(ctx context.Context, c *sql.DB) (string, error) {
+	legacyID, err := columnExists(ctx, c, "api_tokens", "public_id")
+	if err != nil {
+		return "", err
+	}
+	if legacyID {
+		return "public_id", nil
+	}
+	return "id", nil
+}
+
+func newUUIDv7(now time.Time) (string, error) {
+	var value [16]byte
+	if _, err := rand.Read(value[6:]); err != nil {
+		return "", err
+	}
+	stamp := uint64(now.UTC().UnixMilli())
+	for i := 5; i >= 0; i-- {
+		value[i] = byte(stamp)
+		stamp >>= 8
+	}
+	value[6] = value[6]&0x0f | 0x70
+	value[8] = value[8]&0x3f | 0x80
+	encoded := hex.EncodeToString(value[:])
+	return encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:], nil
 }
 
 // InstallationSecret returns the persistent 32-byte installation secret,

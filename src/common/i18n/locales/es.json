@@ -994,7 +994,8 @@
         "combine_requires_names": "Uso: {binary} combine NAME...",
         "get_requires_name": "Uso: {binary} get NAME",
         "search_requires_query": "Uso: {binary} search QUERY",
-        "template_name_required": "Se requiere el nombre de la plantilla para {command}"
+        "template_name_required": "Se requiere el nombre de la plantilla para {command}",
+        "status_ok": "La comprobación de salud del servidor se completó"
       },
       "table": {
         "template": "Plantilla",
@@ -1011,9 +1012,9 @@
       "interactive": {
         "title": "Modo interactivo: {binary}",
         "prompt": "Introduce un comando o el nombre de una plantilla. Escribe help para ver la ayuda o quit para salir.",
-        "help": "Comandos: list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit"
+        "help": "Comandos: list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit, status"
       },
-      "help": "{binary} {version} - CLI para gitignore\n\nUso:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nComandos:\n  list                          Listar todos los nombres de plantillas\n  search QUERY                  Buscar plantillas por nombre o etiqueta\n  categories                    Listar categorías\n  category NAME                 Listar plantillas de una categoría\n  get NAME | template NAME       Mostrar una plantilla\n  combine NAME...                Combinar plantillas (predeterminado si los argumentos son nombres)\n  stats                         Mostrar estadísticas de plantillas del servidor\n\nOpciones:\n-h, --help                             - Mostrar ayuda\n-v, --version                           - Mostrar versión\n--shell completions [SHELL]            - Imprimir autocompletado del shell (detección automática si se omite SHELL)\n--shell init [SHELL]                   - Imprimir el comando de inicialización del shell (detección automática si se omite SHELL)\n--shell help                           - Mostrar ayuda de integración del shell\n\n--server URL                           - URL del servidor (predeterminado: cli.yml)\n--config NAME                          - Nombre del perfil de configuración (predeterminado: cli)\n--output {text|json|table}              - Formato de salida (predeterminado: text)\n--debug                                - Salida de depuración\n--color {auto|yes|no}                  - Salida en color (predeterminado: auto)\n--lang CODE                            - Idioma de salida (predeterminado: auto)\n\nShells compatibles:\nEjecuta sin argumentos para iniciar el modo interactivo.\nEjemplos:\nEjemplos:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - CLI para gitignore\n\nUso:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nComandos:\n  list                          Listar todos los nombres de plantillas\n  search QUERY                  Buscar plantillas por nombre o etiqueta\n  categories                    Listar categorías\n  category NAME                 Listar plantillas de una categoría\n  get NAME | template NAME       Mostrar una plantilla\n  combine NAME...                Combinar plantillas (predeterminado si los argumentos son nombres)\n  stats                         Mostrar estadísticas de plantillas del servidor\n  status                        Comprobar la salud del servidor\n\nOpciones:\n-h, --help                             - Mostrar ayuda\n-v, --version                           - Mostrar versión\n--shell completions [SHELL]            - Imprimir autocompletado del shell (detección automática si se omite SHELL)\n--shell init [SHELL]                   - Imprimir el comando de inicialización del shell (detección automática si se omite SHELL)\n--shell help                           - Mostrar ayuda de integración del shell\n\n--server URL                           - URL del servidor (predeterminado: cli.yml)\n--config NAME                          - Nombre del perfil de configuración (predeterminado: cli)\n--output {text|json|table}              - Formato de salida (predeterminado: text)\n--debug                                - Salida de depuración\n--color {auto|yes|no}                  - Salida en color (predeterminado: auto)\n--lang CODE                            - Idioma de salida (predeterminado: auto)\n\nShells compatibles:\nEjecuta sin argumentos para iniciar el modo interactivo.\nEjemplos:\nEjemplos:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "Servidor: {server}",
       "help_label": "Mostrar ayuda",
@@ -1089,7 +1090,9 @@
           "settings": "Configuración",
           "settings_description": "Configurar la conexión al servidor",
           "quit": "Salir",
-          "quit_description": "Salir de la CLI"
+          "quit_description": "Salir de la CLI",
+          "status": "Estado",
+          "status_description": "Comprobar la salud del servidor"
         }
       },
       "gui": {
@@ -1584,6 +1587,9 @@
     "create_linked": "Crear token vinculado",
     "name": "Nombre",
     "name_hint": "Por ejemplo: cliente MCP",
+    "scope": "Alcance",
+    "scope_read": "Solo lectura",
+    "scope_read_write": "Lectura y escritura",
     "expiry": "Caducidad",
     "never": "Nunca",
     "days_7": "7 días",

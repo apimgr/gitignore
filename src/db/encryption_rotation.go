@@ -90,7 +90,7 @@ func CompleteEncryptionKeyRotation(currentEncoded string) error {
 	if err != nil || previous == nil {
 		return err
 	}
-	lastID := int64(0)
+	lastID := ""
 	for {
 		nextID, count, err := reencryptOwnerTokenBatch(ctx, previous, current, lastID)
 		if err != nil {
@@ -400,16 +400,16 @@ func parseSecretTimestamp(value string) (time.Time, error) {
 
 const encryptionRotationBatchSize = 100
 
-func reencryptOwnerTokenBatch(ctx context.Context, previous, current []byte, afterID int64) (int64, int, error) {
-	var lastID int64
+func reencryptOwnerTokenBatch(ctx context.Context, previous, current []byte, afterID string) (string, int, error) {
+	var lastID string
 	count := 0
 	err := Write(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, "SELECT id, token_enc FROM api_tokens WHERE id > ? AND token_enc <> '' ORDER BY id LIMIT ?", afterID, encryptionRotationBatchSize)
+		rows, err := tx.QueryContext(ctx, "SELECT "+ownerTokenIDColumn+", token_enc FROM api_tokens WHERE "+ownerTokenIDColumn+" > ? AND token_enc <> '' ORDER BY "+ownerTokenIDColumn+" LIMIT ?", afterID, encryptionRotationBatchSize)
 		if err != nil {
 			return err
 		}
 		type item struct {
-			id  int64
+			id  string
 			enc string
 		}
 		items := make([]item, 0, encryptionRotationBatchSize)
@@ -429,20 +429,20 @@ func reencryptOwnerTokenBatch(ctx context.Context, previous, current []byte, aft
 			lastID = value.id
 			ciphertext, err := base64.StdEncoding.DecodeString(value.enc)
 			if err != nil {
-				return fmt.Errorf("decode encrypted owner token %d", value.id)
+				return fmt.Errorf("decode encrypted owner token %s", value.id)
 			}
 			if _, err := decryptAtRest(current, ciphertext); err == nil {
 				continue
 			}
 			plaintext, err := decryptAtRest(previous, ciphertext)
 			if err != nil {
-				return fmt.Errorf("decrypt encrypted owner token %d", value.id)
+				return fmt.Errorf("decrypt encrypted owner token %s", value.id)
 			}
 			reencrypted, err := encryptAtRest(current, plaintext)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "UPDATE api_tokens SET token_enc = ? WHERE id = ? AND token_enc = ?", base64.StdEncoding.EncodeToString(reencrypted), value.id, value.enc); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE api_tokens SET token_enc = ? WHERE "+ownerTokenIDColumn+" = ? AND token_enc = ?", base64.StdEncoding.EncodeToString(reencrypted), value.id, value.enc); err != nil {
 				return err
 			}
 		}

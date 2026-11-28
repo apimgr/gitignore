@@ -39,6 +39,13 @@ func TestInitCreatesSchemaAndClose(t *testing.T) {
 	if err := conn.Ping(); err != nil {
 		t.Errorf("conn.Ping: %v", err)
 	}
+	var tokenIDType string
+	if err := conn.QueryRow(`SELECT type FROM pragma_table_info('api_tokens') WHERE name = 'id'`).Scan(&tokenIDType); err != nil || tokenIDType != "TEXT" {
+		t.Fatalf("api_tokens.id declared type = %q, err=%v; want TEXT UUID primary key", tokenIDType, err)
+	}
+	if exists, err := columnExists(context.Background(), conn, "api_tokens", "public_id"); err != nil || exists {
+		t.Fatalf("fresh api_tokens schema has public_id=%v, err=%v; want a single id column", exists, err)
+	}
 	entries, err := ListSecurityThanks()
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("ListSecurityThanks() before disclosure = %v, %v", entries, err)
@@ -119,6 +126,36 @@ func TestInitCreatesSchemaAndClose(t *testing.T) {
 	}
 	if len(secretColumns) != 3 || !secretColumns["name"] || !secretColumns["value"] || !secretColumns["updated_at"] {
 		t.Fatalf("app_secrets columns = %v, want name, value, updated_at", secretColumns)
+	}
+}
+
+func TestMigrateOwnerTokenPublicIDsForLegacyIntegerSchema(t *testing.T) {
+	legacy, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = legacy.Close() }()
+	if _, err := legacy.Exec(`CREATE TABLE api_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT NOT NULL, kind TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO api_tokens(id, owner_id, kind) VALUES (42, 'owner', 'primary')`); err != nil {
+		t.Fatal(err)
+	}
+	column, err := migrateOwnerTokenPublicIDs(context.Background(), legacy)
+	if err != nil || column != "public_id" {
+		t.Fatalf("legacy token ID migration = %q, %v", column, err)
+	}
+	var oldID int64
+	var publicID string
+	if err := legacy.QueryRow(`SELECT id, public_id FROM api_tokens`).Scan(&oldID, &publicID); err != nil {
+		t.Fatal(err)
+	}
+	if oldID != 42 || len(publicID) != 36 || publicID[14] != '7' {
+		t.Fatalf("legacy token IDs after migration = %d / %q", oldID, publicID)
+	}
+	column, err = migrateOwnerTokenPublicIDs(context.Background(), legacy)
+	if err != nil || column != "public_id" {
+		t.Fatalf("repeated legacy token ID migration = %q, %v", column, err)
 	}
 }
 
@@ -572,8 +609,12 @@ func TestCompleteEncryptionKeyRotationReencryptsSensitiveRows(t *testing.T) {
 	if _, err := conn.Exec("INSERT INTO owners(id) VALUES(?)", "owner-rotation"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(`INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_enc)
-		VALUES(?, 'primary', ?, ?, ?)`, "owner-rotation", "hash-rotation", "own_rotation", base64.StdEncoding.EncodeToString(token)); err != nil {
+	tokenID, err := newUUIDv7(time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`INSERT INTO api_tokens(id, owner_id, kind, token_hash, token_prefix, token_enc)
+		VALUES(?, ?, 'primary', ?, ?, ?)`, tokenID, "owner-rotation", "hash-rotation", "own_rotation", base64.StdEncoding.EncodeToString(token)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := conn.Exec(`INSERT INTO security_reports(tracking_id, token_hash, body_enc, body_alg, contact_enc, severity, component)

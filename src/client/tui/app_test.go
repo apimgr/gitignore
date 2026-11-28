@@ -2,6 +2,8 @@ package tui
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -92,6 +94,23 @@ func TestModelScreensAndMessages(t *testing.T) {
 	model = applyUpdate(model, configSavedMsg{})
 	if model.screen != screenMenu || model.message != i18n.Translate("en", "cli.client.tui.server_saved") {
 		t.Fatal("config save success state mismatch")
+	}
+}
+
+func TestStatusMenuChecksServerHealth(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := api.New(server.URL)
+	model := New(client, clientconfig.Default(), "")
+	_, command := model.dispatchMenu("status")
+	if command == nil {
+		t.Fatal("status menu did not start a health check")
+	}
+	updated := applyUpdate(model, command())
+	if updated.screen != screenMenu || updated.message != i18n.Translate("en", "cli.client.command.status_ok") {
+		t.Fatalf("status result = screen %v, message %q", updated.screen, updated.message)
 	}
 }
 

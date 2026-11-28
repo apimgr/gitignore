@@ -12,12 +12,14 @@ import (
 var ErrOwnerTokenNotFound = errors.New("owner token not found")
 
 type OwnerToken struct {
-	ID            int64
+	ID            string
 	OwnerID       string
 	Kind          string
+	Scope         string
 	Name          sql.NullString
 	TokenHash     string
 	TokenPrefix   string
+	TokenLast4    string
 	TokenEnc      string
 	CreatedAt     int64
 	RotatedAt     sql.NullInt64
@@ -25,6 +27,22 @@ type OwnerToken struct {
 	LastUsedAt    sql.NullInt64
 	RevokedAt     sql.NullInt64
 	RevokedReason sql.NullString
+}
+
+type ownerTokenScanner interface {
+	Scan(...any) error
+}
+
+func ownerTokenSelectColumns() string {
+	return ownerTokenIDColumn + `, owner_id, kind, scope, name, token_hash, token_prefix, token_last4, token_enc, created_at,
+rotated_at, expires_at, last_used_at, revoked_at, revoked_reason`
+}
+
+func scanOwnerToken(scanner ownerTokenScanner) (OwnerToken, error) {
+	var item OwnerToken
+	err := scanner.Scan(&item.ID, &item.OwnerID, &item.Kind, &item.Scope, &item.Name, &item.TokenHash, &item.TokenPrefix, &item.TokenLast4, &item.TokenEnc,
+		&item.CreatedAt, &item.RotatedAt, &item.ExpiresAt, &item.LastUsedAt, &item.RevokedAt, &item.RevokedReason)
+	return item, err
 }
 
 type OwnerRecord struct {
@@ -45,11 +63,11 @@ func OwnerTokenLast4(ownerID string) (string, error) {
 	return value, err
 }
 
-func SetOwnerTokenLast4IfEmpty(tokenID int64, value string) error {
+func SetOwnerTokenLast4IfEmpty(tokenID string, value string) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
 	return Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE api_tokens SET token_last4 = ? WHERE id = ? AND token_last4 = ''`, value, tokenID)
+		_, err := tx.ExecContext(ctx, `UPDATE api_tokens SET token_last4 = ? WHERE `+ownerTokenIDColumn+` = ? AND token_last4 = ''`, value, tokenID)
 		return err
 	})
 }
@@ -77,17 +95,15 @@ func ListAllOwnerTokens() ([]OwnerToken, error) {
 	}
 	ctx, cancel := readCtx()
 	defer cancel()
-	rows, err := c.QueryContext(ctx, `SELECT id, owner_id, kind, name, token_hash, token_prefix, token_enc, created_at,
-rotated_at, expires_at, last_used_at, revoked_at, revoked_reason FROM api_tokens ORDER BY owner_id, id`)
+	rows, err := c.QueryContext(ctx, `SELECT `+ownerTokenSelectColumns()+` FROM api_tokens ORDER BY owner_id, `+ownerTokenIDColumn)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	items := make([]OwnerToken, 0)
 	for rows.Next() {
-		var item OwnerToken
-		if err := rows.Scan(&item.ID, &item.OwnerID, &item.Kind, &item.Name, &item.TokenHash, &item.TokenPrefix, &item.TokenEnc,
-			&item.CreatedAt, &item.RotatedAt, &item.ExpiresAt, &item.LastUsedAt, &item.RevokedAt, &item.RevokedReason); err != nil {
+		item, err := scanOwnerToken(rows)
+		if err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -179,23 +195,27 @@ func CreateOwnerWithPrimary(ownerID, tokenHash, tokenPrefix, tokenLast4, tokenEn
 	ctx, cancel := writeCtx()
 	defer cancel()
 	stamp := now.UTC().Unix()
-	var id int64
+	var tokenID string
 	err := Write(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owners(id, created_at, last_seen_at) VALUES(?, ?, ?)`, ownerID, stamp, stamp); err != nil {
 			return fmt.Errorf("create owner: %w", err)
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, token_hash, token_prefix, token_last4, token_enc, created_at)
-VALUES(?, 'primary', ?, ?, ?, ?, ?)`, ownerID, tokenHash, tokenPrefix, tokenLast4, tokenEnc, stamp)
+		publicID, err := newUUIDv7(now.UTC())
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO api_tokens(`+ownerTokenIDColumn+`, owner_id, kind, scope, token_hash, token_prefix, token_last4, token_enc, created_at)
+VALUES(?, ?, 'primary', 'global', ?, ?, ?, ?, ?)`, publicID, ownerID, tokenHash, tokenPrefix, tokenLast4, tokenEnc, stamp)
 		if err != nil {
 			return fmt.Errorf("create primary owner token: %w", err)
 		}
-		id, err = result.LastInsertId()
-		return err
+		tokenID = publicID
+		return nil
 	})
 	if err != nil {
 		return OwnerToken{}, err
 	}
-	return OwnerToken{ID: id, OwnerID: ownerID, Kind: "primary", TokenHash: tokenHash, TokenPrefix: tokenPrefix, TokenEnc: tokenEnc, CreatedAt: stamp}, nil
+	return OwnerToken{ID: tokenID, OwnerID: ownerID, Kind: "primary", Scope: "global", TokenHash: tokenHash, TokenPrefix: tokenPrefix, TokenLast4: tokenLast4, TokenEnc: tokenEnc, CreatedAt: stamp}, nil
 }
 
 func FindOwnerTokensByPrefix(prefix string) ([]OwnerToken, error) {
@@ -205,18 +225,16 @@ func FindOwnerTokensByPrefix(prefix string) ([]OwnerToken, error) {
 	}
 	ctx, cancel := readCtx()
 	defer cancel()
-	rows, err := c.QueryContext(ctx, `SELECT id, owner_id, kind, name, token_hash, token_prefix, token_enc, created_at,
-rotated_at, expires_at, last_used_at, revoked_at, revoked_reason
-FROM api_tokens WHERE token_prefix = ? ORDER BY id`, prefix)
+	rows, err := c.QueryContext(ctx, `SELECT `+ownerTokenSelectColumns()+`
+FROM api_tokens WHERE token_prefix = ? ORDER BY `+ownerTokenIDColumn, prefix)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	items := make([]OwnerToken, 0)
 	for rows.Next() {
-		var item OwnerToken
-		if err := rows.Scan(&item.ID, &item.OwnerID, &item.Kind, &item.Name, &item.TokenHash, &item.TokenPrefix, &item.TokenEnc,
-			&item.CreatedAt, &item.RotatedAt, &item.ExpiresAt, &item.LastUsedAt, &item.RevokedAt, &item.RevokedReason); err != nil {
+		item, err := scanOwnerToken(rows)
+		if err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -224,7 +242,7 @@ FROM api_tokens WHERE token_prefix = ? ORDER BY id`, prefix)
 	return items, rows.Err()
 }
 
-func MarkOwnerTokenUsed(tokenID int64, now time.Time) error {
+func MarkOwnerTokenUsed(tokenID string, now time.Time) error {
 	return queueOwnerTokenUse(tokenID, now)
 }
 
@@ -235,18 +253,16 @@ func ListOwnerTokens(ownerID string) ([]OwnerToken, error) {
 	}
 	ctx, cancel := readCtx()
 	defer cancel()
-	rows, err := c.QueryContext(ctx, `SELECT id, owner_id, kind, name, token_hash, token_prefix, token_enc, created_at,
-rotated_at, expires_at, last_used_at, revoked_at, revoked_reason FROM api_tokens
-WHERE owner_id = ? ORDER BY CASE kind WHEN 'primary' THEN 0 ELSE 1 END, created_at DESC, id DESC`, ownerID)
+	rows, err := c.QueryContext(ctx, `SELECT `+ownerTokenSelectColumns()+` FROM api_tokens
+WHERE owner_id = ? ORDER BY CASE kind WHEN 'primary' THEN 0 ELSE 1 END, created_at DESC, `+ownerTokenIDColumn+` DESC`, ownerID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	items := make([]OwnerToken, 0)
 	for rows.Next() {
-		var item OwnerToken
-		if err := rows.Scan(&item.ID, &item.OwnerID, &item.Kind, &item.Name, &item.TokenHash, &item.TokenPrefix, &item.TokenEnc,
-			&item.CreatedAt, &item.RotatedAt, &item.ExpiresAt, &item.LastUsedAt, &item.RevokedAt, &item.RevokedReason); err != nil {
+		item, err := scanOwnerToken(rows)
+		if err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -254,7 +270,7 @@ WHERE owner_id = ? ORDER BY CASE kind WHEN 'primary' THEN 0 ELSE 1 END, created_
 	return items, rows.Err()
 }
 
-func GetOwnerToken(ownerID string, tokenID int64) (OwnerToken, error) {
+func GetOwnerToken(ownerID, tokenID string) (OwnerToken, error) {
 	c, err := ownerTokenDB()
 	if err != nil {
 		return OwnerToken{}, err
@@ -262,10 +278,23 @@ func GetOwnerToken(ownerID string, tokenID int64) (OwnerToken, error) {
 	ctx, cancel := readCtx()
 	defer cancel()
 	var item OwnerToken
-	err = c.QueryRowContext(ctx, `SELECT id, owner_id, kind, name, token_hash, token_prefix, token_enc, created_at,
-rotated_at, expires_at, last_used_at, revoked_at, revoked_reason FROM api_tokens WHERE owner_id = ? AND id = ?`, ownerID, tokenID).
-		Scan(&item.ID, &item.OwnerID, &item.Kind, &item.Name, &item.TokenHash, &item.TokenPrefix, &item.TokenEnc,
+	err = c.QueryRowContext(ctx, `SELECT `+ownerTokenSelectColumns()+` FROM api_tokens WHERE owner_id = ? AND `+ownerTokenIDColumn+` = ?`, ownerID, tokenID).
+		Scan(&item.ID, &item.OwnerID, &item.Kind, &item.Scope, &item.Name, &item.TokenHash, &item.TokenPrefix, &item.TokenLast4, &item.TokenEnc,
 			&item.CreatedAt, &item.RotatedAt, &item.ExpiresAt, &item.LastUsedAt, &item.RevokedAt, &item.RevokedReason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OwnerToken{}, ErrOwnerTokenNotFound
+	}
+	return item, err
+}
+
+func GetOwnerTokenByPublicID(ownerID, publicID string) (OwnerToken, error) {
+	c, err := ownerTokenDB()
+	if err != nil {
+		return OwnerToken{}, err
+	}
+	ctx, cancel := readCtx()
+	defer cancel()
+	item, err := scanOwnerToken(c.QueryRowContext(ctx, `SELECT `+ownerTokenSelectColumns()+` FROM api_tokens WHERE owner_id = ? AND `+ownerTokenIDColumn+` = ?`, ownerID, publicID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return OwnerToken{}, ErrOwnerTokenNotFound
 	}
@@ -312,11 +341,21 @@ func PurgeIdleOwners(ctx context.Context, cutoff time.Time) (int64, error) {
 }
 
 func CreateLinkedOwnerToken(ownerID, name, tokenHash, tokenPrefix, tokenLast4, tokenEnc string, expiresAt *int64, maxLinked int, now time.Time) (OwnerToken, error) {
+	return CreateLinkedOwnerTokenWithScope(ownerID, name, "read-write", tokenHash, tokenPrefix, tokenLast4, tokenEnc, expiresAt, maxLinked, now)
+}
+
+func CreateLinkedOwnerTokenWithScope(ownerID, name, scope, tokenHash, tokenPrefix, tokenLast4, tokenEnc string, expiresAt *int64, maxLinked int, now time.Time) (OwnerToken, error) {
+	if scope != "read" && scope != "read-write" {
+		return OwnerToken{}, errors.New("invalid linked token scope")
+	}
 	ctx, cancel := writeCtx()
 	defer cancel()
 	var active int
-	var id int64
-	err := Write(ctx, func(tx *sql.Tx) error {
+	publicID, err := newUUIDv7(now.UTC())
+	if err != nil {
+		return OwnerToken{}, err
+	}
+	err = Write(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND kind = 'linked'
 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, ownerID, now.UTC().Unix()).Scan(&active); err != nil {
 			return err
@@ -324,9 +363,9 @@ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`, ownerID, now
 		if maxLinked > 0 && active >= maxLinked {
 			return errors.New("maximum active linked token count reached")
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(owner_id, kind, name, token_hash, token_prefix, token_last4, token_enc, created_at, expires_at)
-SELECT ?, 'linked', ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM owners WHERE id = ?)`,
-			ownerID, name, tokenHash, tokenPrefix, tokenLast4, tokenEnc, now.UTC().Unix(), expiresAt, ownerID)
+		result, err := tx.ExecContext(ctx, `INSERT INTO api_tokens(`+ownerTokenIDColumn+`, owner_id, kind, scope, name, token_hash, token_prefix, token_last4, token_enc, created_at, expires_at)
+SELECT ?, ?, 'linked', ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM owners WHERE id = ?)`,
+			publicID, ownerID, scope, name, tokenHash, tokenPrefix, tokenLast4, tokenEnc, now.UTC().Unix(), expiresAt, ownerID)
 		if err != nil {
 			return fmt.Errorf("create linked owner token: %w", err)
 		}
@@ -337,25 +376,24 @@ SELECT ?, 'linked', ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM owners WHERE
 		if changed != 1 {
 			return ErrOwnerTokenNotFound
 		}
-		id, err = result.LastInsertId()
-		return err
+		return nil
 	})
 	if err != nil {
 		return OwnerToken{}, err
 	}
-	item := OwnerToken{ID: id, OwnerID: ownerID, Kind: "linked", Name: sql.NullString{String: name, Valid: true}, TokenHash: tokenHash, TokenPrefix: tokenPrefix, TokenEnc: tokenEnc, CreatedAt: now.UTC().Unix()}
+	item := OwnerToken{ID: publicID, OwnerID: ownerID, Kind: "linked", Scope: scope, Name: sql.NullString{String: name, Valid: true}, TokenHash: tokenHash, TokenPrefix: tokenPrefix, TokenLast4: tokenLast4, TokenEnc: tokenEnc, CreatedAt: now.UTC().Unix()}
 	if expiresAt != nil {
 		item.ExpiresAt = sql.NullInt64{Int64: *expiresAt, Valid: true}
 	}
 	return item, nil
 }
 
-func RotateOwnerToken(ownerID string, tokenID int64, tokenHash, tokenPrefix, tokenLast4, tokenEnc string, now time.Time) error {
+func RotateOwnerToken(ownerID, tokenID string, tokenHash, tokenPrefix, tokenLast4, tokenEnc string, now time.Time) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
 	return Write(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE api_tokens SET token_hash = ?, token_prefix = ?, token_last4 = ?, token_enc = ?, rotated_at = ?, revoked_at = NULL, revoked_reason = NULL
-WHERE owner_id = ? AND id = ? AND revoked_at IS NULL`, tokenHash, tokenPrefix, tokenLast4, tokenEnc, now.UTC().Unix(), ownerID, tokenID)
+WHERE owner_id = ? AND `+ownerTokenIDColumn+` = ? AND revoked_at IS NULL`, tokenHash, tokenPrefix, tokenLast4, tokenEnc, now.UTC().Unix(), ownerID, tokenID)
 		if err != nil {
 			return err
 		}
@@ -370,12 +408,12 @@ WHERE owner_id = ? AND id = ? AND revoked_at IS NULL`, tokenHash, tokenPrefix, t
 	})
 }
 
-func UpdateLinkedOwnerToken(ownerID string, tokenID int64, name string, expiresAt *int64) error {
+func UpdateLinkedOwnerToken(ownerID, tokenID, name string, expiresAt *int64) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
 	return Write(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE api_tokens SET name = ?, expires_at = ?
-WHERE owner_id = ? AND id = ? AND kind = 'linked' AND revoked_at IS NULL`, name, expiresAt, ownerID, tokenID)
+WHERE owner_id = ? AND `+ownerTokenIDColumn+` = ? AND kind = 'linked' AND revoked_at IS NULL`, name, expiresAt, ownerID, tokenID)
 		if err != nil {
 			return err
 		}
@@ -390,12 +428,12 @@ WHERE owner_id = ? AND id = ? AND kind = 'linked' AND revoked_at IS NULL`, name,
 	})
 }
 
-func RevokeLinkedOwnerToken(ownerID string, tokenID int64, now time.Time) error {
+func RevokeLinkedOwnerToken(ownerID, tokenID string, now time.Time) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
 	return Write(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ?, revoked_reason = 'owner_revoked'
-WHERE owner_id = ? AND id = ? AND kind = 'linked' AND revoked_at IS NULL`, now.UTC().Unix(), ownerID, tokenID)
+WHERE owner_id = ? AND `+ownerTokenIDColumn+` = ? AND kind = 'linked' AND revoked_at IS NULL`, now.UTC().Unix(), ownerID, tokenID)
 		if err != nil {
 			return err
 		}
@@ -416,7 +454,7 @@ func RevokeOwnerTokenPrefix(prefix string, now time.Time) (int64, error) {
 	var deletedCount int64
 	err := Write(ctx, func(tx *sql.Tx) error {
 		var ownerID, kind string
-		if err := tx.QueryRowContext(ctx, `SELECT owner_id, kind FROM api_tokens WHERE token_prefix = ? AND revoked_at IS NULL ORDER BY id LIMIT 1`, prefix).Scan(&ownerID, &kind); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT owner_id, kind FROM api_tokens WHERE token_prefix = ? AND revoked_at IS NULL ORDER BY `+ownerTokenIDColumn+` LIMIT 1`, prefix).Scan(&ownerID, &kind); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrOwnerTokenNotFound
 			}

@@ -1016,7 +1016,8 @@
         "combine_requires_names": "Verwendung: {binary} combine NAME...",
         "get_requires_name": "Verwendung: {binary} get NAME",
         "search_requires_query": "Verwendung: {binary} search QUERY",
-        "template_name_required": "Für den Befehl {command} ist ein Vorlagenname erforderlich"
+        "template_name_required": "Für den Befehl {command} ist ein Vorlagenname erforderlich",
+        "status_ok": "Server-Gesundheitsprüfung erfolgreich"
       },
       "table": {
         "template": "Vorlage",
@@ -1033,9 +1034,9 @@
       "interactive": {
         "title": "Interaktiver Modus: {binary}",
         "prompt": "Geben Sie einen Befehl oder Vorlagennamen ein. help zeigt die Hilfe, quit beendet das Programm.",
-        "help": "Befehle: list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit"
+        "help": "Befehle: list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit, status"
       },
-      "help": "{binary} {version} - CLI für gitignore\n\nVerwendung:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nBefehle:\n  list                          Alle Vorlagennamen auflisten\n  search QUERY                  Vorlagen nach Name oder Schlagwort suchen\n  categories                    Kategorien auflisten\n  category NAME                 Vorlagen einer Kategorie auflisten\n  get NAME | template NAME       Eine einzelne Vorlage ausgeben\n  combine NAME...                Vorlagen zusammenführen (Standard bei bloßen Namen als Argumenten)\n  stats                         Vorlagenstatistiken des Servers anzeigen\n\nOptionen:\n-h, --help                             - Hilfe anzeigen\n-v, --version                           - Version anzeigen\n--shell completions [SHELL]            - Shell-Vervollständigungen ausgeben (automatische Erkennung, wenn SHELL fehlt)\n--shell init [SHELL]                   - Shell-Initialisierungsbefehl ausgeben (automatische Erkennung, wenn SHELL fehlt)\n--shell help                           - Hilfe zur Shell-Integration anzeigen\n\n--server URL                           - Server-URL (Standard: aus cli.yml)\n--config NAME                          - Name des Konfigurationsprofils (Standard: cli)\n--output {text|json|table}              - Ausgabeformat (Standard: text)\n--debug                                - Debug-Ausgabe\n--color {auto|yes|no}                  - Farbausgabe (Standard: auto)\n--lang CODE                            - Ausgabesprache (Standard: auto)\n\nUnterstützte Shells:\nOhne Argumente starten, um den interaktiven Modus zu öffnen.\nBeispiele:\nBeispiele:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - CLI für gitignore\n\nVerwendung:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nBefehle:\n  list                          Alle Vorlagennamen auflisten\n  search QUERY                  Vorlagen nach Name oder Schlagwort suchen\n  categories                    Kategorien auflisten\n  category NAME                 Vorlagen einer Kategorie auflisten\n  get NAME | template NAME       Eine einzelne Vorlage ausgeben\n  combine NAME...                Vorlagen zusammenführen (Standard bei bloßen Namen als Argumenten)\n  stats                         Vorlagenstatistiken des Servers anzeigen\n  status                        Serverzustand prüfen\n\nOptionen:\n-h, --help                             - Hilfe anzeigen\n-v, --version                           - Version anzeigen\n--shell completions [SHELL]            - Shell-Vervollständigungen ausgeben (automatische Erkennung, wenn SHELL fehlt)\n--shell init [SHELL]                   - Shell-Initialisierungsbefehl ausgeben (automatische Erkennung, wenn SHELL fehlt)\n--shell help                           - Hilfe zur Shell-Integration anzeigen\n\n--server URL                           - Server-URL (Standard: aus cli.yml)\n--config NAME                          - Name des Konfigurationsprofils (Standard: cli)\n--output {text|json|table}              - Ausgabeformat (Standard: text)\n--debug                                - Debug-Ausgabe\n--color {auto|yes|no}                  - Farbausgabe (Standard: auto)\n--lang CODE                            - Ausgabesprache (Standard: auto)\n\nUnterstützte Shells:\nOhne Argumente starten, um den interaktiven Modus zu öffnen.\nBeispiele:\nBeispiele:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "Server: {server}",
       "help_label": "Hilfe anzeigen",
@@ -1092,7 +1093,9 @@
           "settings": "Einstellungen",
           "settings_description": "Konfigurieren Sie die Serververbindung",
           "stats": "Statistiken",
-          "stats_description": "Katalogstatistiken anzeigen"
+          "stats_description": "Katalogstatistiken anzeigen",
+          "status": "Status",
+          "status_description": "Serverzustand prüfen"
         },
         "back_help": "Esc: zurück",
         "category_placeholder": "Kategoriename",
@@ -1607,6 +1610,9 @@
     "create_linked": "Verknüpftes Token erstellen",
     "name": "Name",
     "name_hint": "Zum Beispiel: MCP-Client",
+    "scope": "Umfang",
+    "scope_read": "Nur lesen",
+    "scope_read_write": "Lesen und schreiben",
     "expiry": "Ablauf",
     "never": "Nie",
     "days_7": "7 Tage",

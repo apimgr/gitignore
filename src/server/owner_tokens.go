@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -31,30 +32,50 @@ var tokenAlphabet = []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 
 var errInvalidBearerToken = errors.New("invalid bearer token")
 
+func tokenScopeAllows(scope, method string) bool {
+	switch scope {
+	case "global":
+		return true
+	case "read-write":
+		return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions ||
+			method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch || method == http.MethodDelete
+	case "read":
+		return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+	default:
+		return false
+	}
+}
+
 type TokenIdentity struct {
 	Kind        string
+	Scope       string
 	OwnerID     string
-	TokenID     int64
+	TokenID     string
 	TokenPrefix string
 }
 
 type publicOwnerToken struct {
-	ID         int64  `json:"id"`
-	Kind       string `json:"kind"`
-	Name       string `json:"name,omitempty"`
-	Prefix     string `json:"prefix"`
-	Masked     string `json:"masked"`
-	CreatedAt  int64  `json:"created_at"`
-	RotatedAt  *int64 `json:"rotated_at,omitempty"`
-	ExpiresAt  *int64 `json:"expires_at,omitempty"`
-	LastUsedAt *int64 `json:"last_used_at,omitempty"`
-	Status     string `json:"status"`
+	ID          string  `json:"id"`
+	Name        string  `json:"name,omitempty"`
+	Kind        string  `json:"kind"`
+	Scope       string  `json:"scope"`
+	TokenMasked string  `json:"token_masked"`
+	CreatedAt   string  `json:"created_at"`
+	LastUsedAt  *string `json:"last_used_at"`
+	ExpiresAt   *string `json:"expires_at"`
+	Status      string  `json:"status"`
 }
 
 type ownerTokenRequest struct {
 	Name      string `json:"name"`
-	Expiry    string `json:"expiry"`
+	Scope     string `json:"scope"`
+	Expiry    string `json:"expires"`
 	ExpiresOn string `json:"expires_on"`
+}
+
+type publicOwnerTokenWithSecret struct {
+	publicOwnerToken
+	LinkedToken string `json:"linked_token"`
 }
 
 // AuthenticateBearerToken validates the existing Authorization Bearer token
@@ -75,7 +96,7 @@ func (s *Server) AuthenticateBearerToken(raw string) (TokenIdentity, error) {
 		configured := sha256.Sum256([]byte(s.currentConfig().Server.Token))
 		if subtle.ConstantTimeCompare(presented[:], configured[:]) == 1 {
 			status = "success"
-			return TokenIdentity{Kind: "operator"}, nil
+			return TokenIdentity{Kind: "operator", Scope: "global"}, nil
 		}
 	}
 	if len(raw) != 36 || !strings.HasPrefix(raw, "own_") {
@@ -101,7 +122,7 @@ func (s *Server) AuthenticateBearerToken(raw string) (TokenIdentity, error) {
 			return TokenIdentity{}, err
 		}
 		status = "success"
-		return TokenIdentity{Kind: candidate.Kind, OwnerID: candidate.OwnerID, TokenID: candidate.ID, TokenPrefix: candidate.TokenPrefix}, nil
+		return TokenIdentity{Kind: candidate.Kind, Scope: candidate.Scope, OwnerID: candidate.OwnerID, TokenID: candidate.ID, TokenPrefix: candidate.TokenPrefix}, nil
 	}
 	return TokenIdentity{}, errInvalidBearerToken
 }
@@ -267,7 +288,7 @@ func (s *Server) issueOwnerToken(now time.Time, source, ip string) (string, db.O
 	return raw, item, nil
 }
 
-func (s *Server) issueLinkedToken(ownerID, name string, expiry *int64, now time.Time, source, ip string) (string, db.OwnerToken, error) {
+func (s *Server) issueLinkedToken(ownerID, name, scope string, expiry *int64, now time.Time, source, ip string) (string, db.OwnerToken, error) {
 	raw, err := newOwnerToken()
 	if err != nil {
 		return "", db.OwnerToken{}, err
@@ -277,7 +298,7 @@ func (s *Server) issueLinkedToken(ownerID, name string, expiry *int64, now time.
 		return "", db.OwnerToken{}, err
 	}
 	hash, prefix := hashOwnerToken(raw)
-	item, err := db.CreateLinkedOwnerToken(ownerID, name, hash, prefix, raw[len(raw)-4:], encoded, expiry, s.maxLinkedTokens(), now)
+	item, err := db.CreateLinkedOwnerTokenWithScope(ownerID, name, scope, hash, prefix, raw[len(raw)-4:], encoded, expiry, s.maxLinkedTokens(), now)
 	if err != nil {
 		return "", db.OwnerToken{}, err
 	}
@@ -287,9 +308,16 @@ func (s *Server) issueLinkedToken(ownerID, name string, expiry *int64, now time.
 
 func maskOwnerToken(raw string) string {
 	if len(raw) != 36 {
-		return "own_••••••••••••••••••••••••••••"
+		return maskOwnerTokenLast4("")
 	}
-	return "own_" + strings.Repeat("•", 28) + raw[len(raw)-4:]
+	return maskOwnerTokenLast4(raw[len(raw)-4:])
+}
+
+func maskOwnerTokenLast4(last4 string) string {
+	if len(last4) != 4 {
+		last4 = "••••"
+	}
+	return "own_" + strings.Repeat("•", 28) + last4
 }
 
 func (s *Server) publicToken(item db.OwnerToken, now time.Time) publicOwnerToken {
@@ -299,25 +327,20 @@ func (s *Server) publicToken(item db.OwnerToken, now time.Time) publicOwnerToken
 	} else if item.ExpiresAt.Valid && item.ExpiresAt.Int64 <= now.Unix() {
 		status = "expired"
 	}
-	value := publicOwnerToken{ID: item.ID, Kind: item.Kind, Name: item.Name.String, Prefix: item.TokenPrefix, CreatedAt: item.CreatedAt, Status: status}
-	if raw, err := s.decryptOwnerToken(item.TokenEnc); err == nil {
-		value.Masked = maskOwnerToken(raw)
-	} else {
-		value.Masked = maskOwnerToken("")
-	}
-	if item.RotatedAt.Valid {
-		value.RotatedAt = &item.RotatedAt.Int64
-	}
+	value := publicOwnerToken{ID: item.ID, Kind: item.Kind, Scope: item.Scope, Name: item.Name.String, CreatedAt: time.Unix(item.CreatedAt, 0).UTC().Format(time.RFC3339), Status: status}
+	value.TokenMasked = maskOwnerTokenLast4(item.TokenLast4)
 	if item.ExpiresAt.Valid {
-		value.ExpiresAt = &item.ExpiresAt.Int64
+		expiresAt := time.Unix(item.ExpiresAt.Int64, 0).UTC().Format(time.RFC3339)
+		value.ExpiresAt = &expiresAt
 	}
 	if item.LastUsedAt.Valid {
-		value.LastUsedAt = &item.LastUsedAt.Int64
+		lastUsedAt := time.Unix(item.LastUsedAt.Int64, 0).UTC().Format(time.RFC3339)
+		value.LastUsedAt = &lastUsedAt
 	}
 	return value
 }
 
-func (s *Server) loadTokenPage(ownerID string, revealed map[int64]string, message string) (map[string]interface{}, error) {
+func (s *Server) loadTokenPage(ownerID string, revealed map[string]string, message string) (map[string]interface{}, error) {
 	items, err := db.ListOwnerTokens(ownerID)
 	if err != nil {
 		return nil, err
@@ -325,15 +348,11 @@ func (s *Server) loadTokenPage(ownerID string, revealed map[int64]string, messag
 	var primary *map[string]interface{}
 	linked := make([]map[string]interface{}, 0, len(items))
 	now := time.Now().UTC()
-	linkedActive, err := db.CountActiveLinkedTokens(ownerID, now)
-	if err != nil {
-		return nil, err
-	}
 	for _, item := range items {
 		value := s.publicToken(item, now)
 		row := map[string]interface{}{
-			"id": value.ID, "kind": value.Kind, "name": value.Name, "prefix": value.Prefix,
-			"masked": value.Masked, "created": time.Unix(value.CreatedAt, 0).UTC().Format("2006-01-02 15:04 UTC"),
+			"id": value.ID, "kind": value.Kind, "scope": value.Scope, "name": value.Name,
+			"masked": value.TokenMasked, "created": time.Unix(item.CreatedAt, 0).UTC().Format("2006-01-02 15:04 UTC"),
 			"status": value.Status, "revealed": revealed[item.ID],
 			"lastUsed": "Never", "expires": "Never",
 		}
@@ -344,17 +363,13 @@ func (s *Server) loadTokenPage(ownerID string, revealed map[int64]string, messag
 			row["expires"] = time.Unix(item.ExpiresAt.Int64, 0).UTC().Format("2006-01-02 15:04 UTC")
 		}
 		if item.Kind == "primary" {
-			last4, err := db.OwnerTokenLast4(ownerID)
-			if err != nil {
-				return nil, err
-			}
-			row["token_last4"] = last4
+			row["token_last4"] = item.TokenLast4
 			primary = &row
 		} else {
 			linked = append(linked, row)
 		}
 	}
-	return map[string]interface{}{"authenticated": true, "primary": primary, "linked": linked, "linkedCount": linkedActive, "message": message}, nil
+	return map[string]interface{}{"authenticated": true, "primary": primary, "linked": linked, "linkedCount": len(linked), "resourceCount": 0, "message": message}, nil
 }
 
 func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
@@ -377,7 +392,7 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setOwnerCookie(w, r, cookie.Value)
 	card := readOwnerTokenViewCookie(s, w, r, identity.OwnerID)
-	var revealed map[int64]string
+	var revealed map[string]string
 	if card != "" {
 		items, err := db.ListOwnerTokens(identity.OwnerID)
 		if err != nil {
@@ -386,7 +401,7 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, item := range items {
 			matches := card == "primary" && item.Kind == "primary"
-			if item.Kind == "linked" && strconv.FormatInt(item.ID, 10) == card {
+			if item.Kind == "linked" && item.ID == card {
 				matches = true
 			}
 			if !matches {
@@ -397,7 +412,7 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 				s.renderPageStatus(w, r, "error", http.StatusServiceUnavailable, PageData{Title: i18n.T(r, "owner_tokens_page.title"), PrivateCache: true})
 				return
 			}
-			revealed = map[int64]string{item.ID: raw}
+			revealed = map[string]string{item.ID: raw}
 			break
 		}
 	}
@@ -476,8 +491,14 @@ func validOwnerTokenViewCard(card string) bool {
 	if card == "primary" {
 		return true
 	}
-	id, err := strconv.ParseInt(card, 10, 64)
-	return err == nil && id > 0 && strconv.FormatInt(id, 10) == card
+	if len(card) != 36 || card[8] != '-' || card[13] != '-' || card[18] != '-' || card[23] != '-' || card[14] != '7' {
+		return false
+	}
+	if !strings.ContainsRune("89ab", rune(card[19])) {
+		return false
+	}
+	_, err := hex.DecodeString(strings.ReplaceAll(card, "-", ""))
+	return err == nil && card == strings.ToLower(card)
 }
 
 func redirectOwnerTokenPage(w http.ResponseWriter, r *http.Request, fragment string) {
@@ -723,11 +744,10 @@ func (s *Server) handleOwnerTokenWebAction(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	pathID := chi.URLParam(r, "id")
-	tokenID, _ := strconv.ParseInt(pathID, 10, 64)
 	var target db.OwnerToken
-	if strings.Contains(r.URL.Path, "/tokens/") && tokenID > 0 {
+	if strings.Contains(r.URL.Path, "/tokens/") && pathID != "" {
 		var err error
-		target, err = db.GetOwnerToken(identity.OwnerID, tokenID)
+		target, err = db.GetOwnerTokenByPublicID(identity.OwnerID, pathID)
 		if err != nil || target.Kind != "linked" {
 			sendAPIResponseErrorLocalized(w, r, "NOT_FOUND")
 			return
@@ -788,7 +808,7 @@ func (s *Server) handleOwnerTokenWebAction(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if raw != "" {
-		card := strconv.FormatInt(target.ID, 10)
+		card := target.ID
 		if target.Kind == "primary" {
 			card = "primary"
 		}
@@ -799,7 +819,7 @@ func (s *Server) handleOwnerTokenWebAction(w http.ResponseWriter, r *http.Reques
 	}
 	fragment := "primary"
 	if target.Kind != "primary" {
-		fragment = "token-" + strconv.FormatInt(target.ID, 10)
+		fragment = "token-" + target.ID
 	}
 	redirectOwnerTokenPage(w, r, fragment)
 }
@@ -826,7 +846,7 @@ func (s *Server) handleCreateLinkedOwnerTokenWeb(w http.ResponseWriter, r *http.
 		sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
 		return
 	}
-	if exists, err := ownerTokenNameExists(identity.OwnerID, name, 0); err != nil || exists {
+	if exists, err := ownerTokenNameExists(identity.OwnerID, name, ""); err != nil || exists {
 		sendAPIResponseErrorLocalized(w, r, "CONFLICT")
 		return
 	}
@@ -844,19 +864,38 @@ func (s *Server) handleCreateLinkedOwnerTokenWeb(w http.ResponseWriter, r *http.
 		sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
 		return
 	}
-	_, item, err := s.issueLinkedToken(identity.OwnerID, name, expiresAt, time.Now(), "web", s.clientIP(r))
+	scope := r.FormValue("scope")
+	if scope == "" {
+		scope = "read-write"
+	}
+	if scope != "read" && scope != "read-write" {
+		sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
+		return
+	}
+	_, item, err := s.issueLinkedToken(identity.OwnerID, name, scope, expiresAt, time.Now(), "web", s.clientIP(r))
 	if err != nil {
 		sendAPIResponseErrorLocalized(w, r, "SERVER_ERROR")
 		return
 	}
-	if err := setOwnerTokenViewCookie(s, w, r, identity.OwnerID, strconv.FormatInt(item.ID, 10)); err != nil {
+	if err := setOwnerTokenViewCookie(s, w, r, identity.OwnerID, item.ID); err != nil {
 		sendAPIResponseErrorLocalized(w, r, "SERVER_ERROR")
 		return
 	}
-	redirectOwnerTokenPage(w, r, "token-"+strconv.FormatInt(item.ID, 10))
+	redirectOwnerTokenPage(w, r, "token-"+item.ID)
 }
 
 func parseOwnerTokenExpiry(expiry, date string, now time.Time) (*int64, error) {
+	if date != "" {
+		if expiry != "" && expiry != "custom" {
+			return nil, errors.New("expiry and expires_on cannot both be set")
+		}
+		parsed, err := time.Parse("2006-01-02", date)
+		if err != nil || parsed.Before(now.UTC().Truncate(24*time.Hour)) {
+			return nil, errors.New("expiry date must be today or later in UTC")
+		}
+		value := parsed.Add(24*time.Hour - time.Second).Unix()
+		return &value, nil
+	}
 	switch expiry {
 	case "", "never":
 		return nil, nil
@@ -865,12 +904,7 @@ func parseOwnerTokenExpiry(expiry, date string, now time.Time) (*int64, error) {
 		value := now.UTC().Add(time.Duration(days) * 24 * time.Hour).Unix()
 		return &value, nil
 	case "custom":
-		parsed, err := time.Parse("2006-01-02", date)
-		if err != nil || !parsed.After(now.UTC().Truncate(24*time.Hour)) {
-			return nil, errors.New("custom expiry must be a future date")
-		}
-		value := parsed.Add(24*time.Hour - time.Second).Unix()
-		return &value, nil
+		return nil, errors.New("custom expiry requires an expiry date")
 	default:
 		return nil, errors.New("expiry must be never, 7d, 30d, 90d, 1y, or custom")
 	}
@@ -888,12 +922,18 @@ func (s *Server) handleAPIOwnerTokens(w http.ResponseWriter, r *http.Request) {
 			sendAPIResponseErrorLocalized(w, r, "SERVER_ERROR")
 			return
 		}
-		result := make([]publicOwnerToken, 0, len(items))
+		linked := make([]publicOwnerToken, 0, len(items))
+		var primary *publicOwnerToken
 		for _, item := range items {
-			result = append(result, s.publicToken(item, time.Now().UTC()))
+			value := s.publicToken(item, time.Now().UTC())
+			if item.Kind == "primary" {
+				primary = &value
+			} else {
+				linked = append(linked, value)
+			}
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
-		sendPrivateAPIResponseOK(w, http.StatusOK, result)
+		sendPrivateAPIResponseOK(w, http.StatusOK, map[string]interface{}{"primary": primary, "linked": linked, "max_linked": s.maxLinkedTokens()})
 		return
 	}
 	if !s.tokenActionLimiter(w, r) {
@@ -905,11 +945,23 @@ func (s *Server) handleAPIOwnerTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(request.Name)
+	scope := request.Scope
+	if scope == "" {
+		scope = "read-write"
+	}
 	if len(name) < 1 || len(name) > 64 {
 		sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
 		return
 	}
-	if exists, err := ownerTokenNameExists(identity.OwnerID, name, 0); err != nil || exists {
+	if scope != "read" && scope != "read-write" {
+		sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
+		return
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") && (request.Expiry == "custom" || request.Expiry != "" && request.ExpiresOn != "") {
+		sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
+		return
+	}
+	if exists, err := ownerTokenNameExists(identity.OwnerID, name, ""); err != nil || exists {
 		sendAPIResponseErrorLocalized(w, r, "CONFLICT")
 		return
 	}
@@ -927,13 +979,13 @@ func (s *Server) handleAPIOwnerTokens(w http.ResponseWriter, r *http.Request) {
 		sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
 		return
 	}
-	raw, item, err := s.issueLinkedToken(identity.OwnerID, name, expiresAt, time.Now(), "api", s.clientIP(r))
+	raw, item, err := s.issueLinkedToken(identity.OwnerID, name, scope, expiresAt, time.Now(), "api", s.clientIP(r))
 	if err != nil {
 		sendAPIResponseErrorLocalized(w, r, "SERVER_ERROR")
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	sendPrivateAPIResponseOK(w, http.StatusCreated, map[string]interface{}{"token": s.publicToken(item, time.Now()), "value": raw})
+	sendPrivateAPIResponseOK(w, http.StatusCreated, publicOwnerTokenWithSecret{publicOwnerToken: s.publicToken(item, time.Now().UTC()), LinkedToken: raw})
 }
 
 func decodeOwnerTokenRequest(w http.ResponseWriter, r *http.Request) (ownerTokenRequest, error) {
@@ -1002,8 +1054,7 @@ func (s *Server) handleAPILinkedTokenAction(w http.ResponseWriter, r *http.Reque
 		s.sendBearerError(w, r)
 		return
 	}
-	tokenID, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	item, err := db.GetOwnerToken(identity.OwnerID, tokenID)
+	item, err := db.GetOwnerTokenByPublicID(identity.OwnerID, chi.URLParam(r, "id"))
 	if err != nil || item.Kind != "linked" {
 		sendAPIResponseErrorLocalized(w, r, "NOT_FOUND")
 		return
@@ -1046,7 +1097,7 @@ func (s *Server) handleAPITokenAction(w http.ResponseWriter, r *http.Request, id
 		s.logTokenAudit("token.revoked", identity.OwnerID, item.TokenPrefix, "api", s.clientIP(r), "", true)
 		s.setTokenRevocationClearSiteData(w)
 		w.Header().Set("Cache-Control", "private, no-store")
-		sendPrivateAPIResponseOK(w, http.StatusOK, map[string]string{"status": "revoked"})
+		sendPrivateAPIResponseOK(w, http.StatusOK, map[string]string{"id": item.ID, "status": "revoked"})
 		return
 	} else if r.Method == http.MethodPatch {
 		request, err := decodeOwnerTokenRequest(w, r)
@@ -1055,6 +1106,9 @@ func (s *Server) handleAPITokenAction(w http.ResponseWriter, r *http.Request, id
 			return
 		}
 		name := strings.TrimSpace(request.Name)
+		if name == "" {
+			name = item.Name.String
+		}
 		if len(name) < 1 || len(name) > 64 {
 			sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
 			return
@@ -1063,7 +1117,19 @@ func (s *Server) handleAPITokenAction(w http.ResponseWriter, r *http.Request, id
 			sendAPIResponseErrorLocalized(w, r, "CONFLICT")
 			return
 		}
-		expiresAt, err := parseOwnerTokenExpiry(request.Expiry, request.ExpiresOn, now)
+		expiresAt := (*int64)(nil)
+		if request.Expiry == "" && request.ExpiresOn == "" {
+			if item.ExpiresAt.Valid {
+				current := item.ExpiresAt.Int64
+				expiresAt = &current
+			}
+		} else {
+			if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") && (request.Expiry == "custom" || request.Expiry != "" && request.ExpiresOn != "") {
+				sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
+				return
+			}
+			expiresAt, err = parseOwnerTokenExpiry(request.Expiry, request.ExpiresOn, now)
+		}
 		if err != nil {
 			sendAPIResponseErrorLocalized(w, r, "VALIDATION_FAILED")
 			return
@@ -1072,15 +1138,29 @@ func (s *Server) handleAPITokenAction(w http.ResponseWriter, r *http.Request, id
 			sendAPIResponseErrorLocalized(w, r, "SERVER_ERROR")
 			return
 		}
+		item, err = db.GetOwnerToken(identity.OwnerID, item.ID)
+		if err != nil {
+			sendAPIResponseErrorLocalized(w, r, "SERVER_ERROR")
+			return
+		}
 		w.Header().Set("Cache-Control", "private, no-store")
-		sendPrivateAPIResponseOK(w, http.StatusOK, map[string]string{"status": "updated"})
+		sendPrivateAPIResponseOK(w, http.StatusOK, s.publicToken(item, now))
 		return
 	} else {
 		sendAPIResponseErrorLocalized(w, r, "METHOD_NOT_ALLOWED")
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	sendPrivateAPIResponseOK(w, http.StatusOK, map[string]interface{}{"token": s.publicToken(item, now), "value": raw})
+	if strings.HasSuffix(r.URL.Path, "/rotate") {
+		item.TokenPrefix = raw[:12]
+		item.TokenLast4 = raw[len(raw)-4:]
+		item.RotatedAt = sql.NullInt64{Int64: now.Unix(), Valid: true}
+	}
+	if item.Kind == "linked" {
+		sendPrivateAPIResponseOK(w, http.StatusOK, publicOwnerTokenWithSecret{publicOwnerToken: s.publicToken(item, now), LinkedToken: raw})
+		return
+	}
+	sendPrivateAPIResponseOK(w, http.StatusOK, map[string]interface{}{"owner_token": raw, "token": s.publicToken(item, now)})
 }
 
 func sendPrivateAPIResponseOK(w http.ResponseWriter, status int, data interface{}) {
@@ -1113,7 +1193,7 @@ func (s *Server) sendBearerError(w http.ResponseWriter, r *http.Request) {
 	sendAPIResponseErrorLocalized(w, r, "UNAUTHORIZED")
 }
 
-func ownerTokenNameExists(ownerID, name string, except int64) (bool, error) {
+func ownerTokenNameExists(ownerID, name, except string) (bool, error) {
 	items, err := db.ListOwnerTokens(ownerID)
 	if err != nil {
 		return false, err

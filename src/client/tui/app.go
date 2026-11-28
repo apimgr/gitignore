@@ -53,6 +53,7 @@ type (
 		stats map[string]interface{}
 		err   error
 	}
+	statusLoadedMsg struct{ err error }
 	combineLoadedMsg struct {
 		content string
 		names   []string
@@ -207,6 +208,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.screen = screenStats
 		return m, nil
 
+	case statusLoadedMsg:
+		m.errMsg = ""
+		m.message = ""
+		if msg.err != nil {
+			m.errMsg = msg.err.Error()
+		} else {
+			m.message = m.text("cli.client.command.status_ok")
+		}
+		m.screen = screenMenu
+		return m, nil
+
 	case combineLoadedMsg:
 		m.errMsg = ""
 		if msg.err != nil {
@@ -352,6 +364,10 @@ func (m Model) dispatchMenu(id string) (tea.Model, tea.Cmd) {
 		return m, func() tea.Msg {
 			stats, err := client.Stats()
 			return statsLoadedMsg{stats: stats, err: err}
+		}
+	case "status":
+		return m, func() tea.Msg {
+			return statusLoadedMsg{err: client.Healthz()}
 		}
 	case "search":
 		m.input = textinput.New()

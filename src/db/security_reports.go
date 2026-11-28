@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -77,12 +78,12 @@ func RotatePGPReportBodies(metadata PGPKeyMetadata, reencrypt func([]byte) ([]by
 		body []byte
 	}
 	var reports []encryptedReport
-	err := Read(ctx, func(ctx context.Context, reader *sql.DB) error {
+	err := Read(ctx, func(ctx context.Context, reader *sql.DB) (queryErr error) {
 		rows, err := reader.QueryContext(ctx, "SELECT tracking_id, body_enc FROM security_reports WHERE body_alg = 'pgp'")
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { queryErr = errors.Join(queryErr, rows.Close()) }()
 		for rows.Next() {
 			var report encryptedReport
 			if err := rows.Scan(&report.id, &report.body); err != nil {

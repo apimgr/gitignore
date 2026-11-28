@@ -2,23 +2,33 @@
 
 ## Objective
 
-Bring the current repository into complete alignment with AI.md and IDEA.md. AI.md remains read-only and authoritative. Record only AI.md contradictions in the parent `TODO.API.md`, after checking for an existing duplicate. Track project implementation work only in `TODO.AI.md`.
+Bring the whole repository into alignment with the current AI.md and IDEA.md. AI.md is authoritative and read-only. Preserve unrelated user changes and track only remaining project work in TODO.AI.md.
 
-## Work sequence
+## Completed implementation
 
-1. Complete the remaining read-only requirement inventory from AI.md PART 0–32, IDEA.md, project rules, current code, all server pages, README, docs, and existing tests. Preserve current user changes.
-2. Align the owner-token cookie identifier with AI.md's lowercase suffix rule. Preserve existing sessions by accepting the legacy cookie, refreshing the compliant cookie after validation, and expiring the legacy cookie.
-3. Complete browser-page localization across every rendered page and all supported locales. Translate visible text, accessible labels, titles, metadata, legal content, and no-JavaScript messages; preserve behavior and add deterministic locale-conformance coverage.
-4. Verify and complete localization of other human-readable output required by PART 30, including API errors, health/status, OpenAPI/Swagger, GraphQL, email, and server/client CLI output.
-5. Bring README and all ReadTheDocs content into current alignment. Provide a per-setting configuration reference with defaults, accepted values, validation, and canonical file locations; document routes, formats, security/reporting, discovery, integrations, CLI, and operations.
-6. Fix any additional confirmed project gaps from the full requirement inventory. Keep AI.md defects out of project TODOs and avoid duplicate parent TODO.API entries.
-7. Run the required local gates, docs build, browser E2E/layout matrix, and provider workflow checks. Review the complete diff and resolve any failure before committing.
-8. Commit the implementation with TODO.AI.md items still present. After that commit succeeds, remove completed items according to AI.md's TODO completion sequence; use the exact required completion message when deleting the final item. Push through `gitcommit` and verify CI after each commit.
+- Completed the PART-by-PART requirements comparison across the repository, including configuration, database and backup behavior, server routes and rendered pages, client commands, localization, security, operations, tests, CI, and current documentation.
+- Aligned the owner-token cookie name and retained existing sessions through the compatibility path explicitly required by the current AI.md.
+- Updated all registered server-rendered pages and shared layout components to meet the page, accessibility, localization, consent, navigation, and responsive requirements.
+- Updated IDEA.md, README, and the documentation site to match current behavior and canonical configuration.
+- Implemented the current backup naming rule: scheduled full backups use the date-based name when available and a timestamped name on same-day collisions; full and manual backups are not overwritten.
+- Hardened the E2E cache override so it cannot traverse out of the project temp directory or recursively change ownership of an arbitrary host mount.
+- Updated stale project audit and plan material against the current specification. AI.md-only defects were sent to the coordinating session for the shared template inbox; no shared aggregate file was edited here.
 
-## Constraints and risks
+## Verification completed
 
-- Read the exact AI.md section and existing target file before every write; never edit AI.md.
-- Preserve no-JavaScript form behavior, route contracts, accessibility, locale key/placeholder parity, and supported-language registry parity.
-- Do not expose or store credentials in documentation. Follow AI.md over project-owned documents and update IDEA.md when its variables or behavior conflict.
-- Keep test/build/runtime artifacts in project-scoped OS temporary storage and remove artifacts created for this work when finished.
-- The comprehensive browser matrix and configuration inventory may reveal additional gaps; add those to TODO.AI.md before expanding implementation scope.
+- Wrapped `make test` passed with 61.3% coverage, including stylelint, Go vet, staticcheck, govulncheck, ShellCheck, shfmt, the E2E cache-safety regression, Go tests, and binary/API smoke checks.
+- Strict MkDocs build passed in Docker after the development guide update.
+- All-platform build, browser E2E, Docker smoke tests, and systemd Incus lifecycle checks passed earlier in this alignment run.
+- OpenRC Incus remains unverified because the guest cannot reach DNS or the explicitly configured resolver; keep the matching item in TODO.AI.md.
+
+## Remaining work
+
+1. Retry the OpenRC Incus suite when guest network egress is available; its latest retry with `INCUS_DNS_SERVER=1.1.1.1` failed with `Network unreachable`.
+2. Finish the final diff and instruction review, prepare COMMIT_MESS, and use the prescribed `gitcommit` workflow. Check GitHub CI after push and resolve failures.
+
+## Constraints
+
+- Never edit AI.md. Re-read the applicable AI.md section before making related changes.
+- Preserve no-JavaScript form behavior, route contracts, accessibility, locale key and placeholder parity, and supported-language registry parity.
+- Do not expose credentials in documentation. Keep execution artifacts in project-scoped temporary storage and remove only artifacts created for this work.
+- Keep implementation work in this repository's TODO system. Record only verified AI.md-internal defects in the shared template inbox, after checking for duplicates.

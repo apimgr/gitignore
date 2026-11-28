@@ -25,15 +25,16 @@ func LoadRequestStats(ctx context.Context) (RequestStats, error) {
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		var queryErr error
 		for rows.Next() {
 			var hour, count int64
 			if err := rows.Scan(&hour, &count); err != nil {
-				return err
+				queryErr = err
+				break
 			}
 			stats.ByHour[hour] = count
 		}
-		return errors.Join(rows.Err(), rows.Close())
+		return errors.Join(queryErr, rows.Err(), rows.Close())
 	})
 	if err != nil {
 		return RequestStats{}, err

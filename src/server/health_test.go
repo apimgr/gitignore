@@ -44,8 +44,8 @@ func TestHealthChecksIncludesDatasetAndOverlayStates(t *testing.T) {
 	s.config.I2PStatus = func() I2PInfo { return I2PInfo{Enabled: true, Status: "unavailable"} }
 	features := s.healthFeatures()
 	checks := s.healthChecks(features.Tor, features.I2P)
-	if checks.Datasets["geoip_asn"] != "error" || checks.Datasets["geoip_country"] != "error" || checks.Datasets["geoip_city"] != "error" {
-		t.Fatalf("missing GeoIP data not represented in health checks: %+v", checks.Datasets)
+	if checks.Datasets["geoip_asn"] != "degraded" || checks.Datasets["geoip_country"] != "degraded" || checks.Datasets["geoip_city"] != "degraded" {
+		t.Fatalf("missing GeoIP data must be represented as degraded: %+v", checks.Datasets)
 	}
 	if checks.I2P != "degraded" || overallStatus(checks) != "degraded" {
 		t.Fatalf("unavailable optional overlay state not degraded: checks=%+v", checks)

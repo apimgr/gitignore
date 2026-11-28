@@ -1,0 +1,102 @@
+{{define "content"}}
+<div class="container container-lg">
+<header class="page-header"><h1 class="page-title">{{t .Lang "health.field.component"}}</h1></header>
+
+<section class="section-card" aria-labelledby="gallery-button"><h2 id="gallery-button">{{t .Lang "health.field.component"}} <code>.btn</code></h2>
+<div class="cluster"><button class="btn btn-primary" type="button">{{t .Lang "common.save"}}</button><button class="btn btn-secondary" type="button">{{t .Lang "common.cancel"}}</button><button class="btn btn-danger" type="button">{{t .Lang "common.delete"}}</button><button class="btn btn-ghost" type="button">{{t .Lang "common.close"}}</button><button class="btn btn-icon" type="button" aria-label="{{t .Lang "common.copy_to_clipboard"}}" title="{{t .Lang "common.copy_to_clipboard"}}"><span class="icon icon-sm" aria-hidden="true">⧉</span></button><button class="btn btn-primary btn--block" type="button">{{t .Lang "common.submit"}}</button></div>
+<div class="cluster"><button class="btn btn-sm" type="button">{{t .Lang "common.save"}}</button><button class="btn btn-lg" type="button">{{t .Lang "common.save"}}</button><button class="btn btn-xl" type="button">{{t .Lang "common.save"}}</button><button class="btn" type="button" disabled>{{t .Lang "common.disabled"}}</button><button class="btn" type="button" aria-busy="true"><span class="icon icon-sm" aria-hidden="true">…</span>{{t .Lang "common.loading"}}</button><button class="btn" type="button" aria-pressed="true">{{t .Lang "common.on"}}</button></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-input"><h2 id="gallery-input">{{t .Lang "health.field.component"}} <code>.input</code></h2>
+<div class="grid"><div class="form-group"><label for="gallery-input-default">{{t .Lang "common.search"}}</label><input class="input" id="gallery-input-default" type="text" value="{{t .Lang "common.search"}}"></div><div class="form-group"><label for="gallery-input-invalid">{{t .Lang "common.error"}}</label><input class="input" id="gallery-input-invalid" aria-invalid="true" aria-describedby="gallery-input-error"><span class="form-group-error" id="gallery-input-error">{{t .Lang "common.error"}}</span></div><div class="form-group"><label for="gallery-select">{{t .Lang "preferences_page.theme"}}</label><select class="input" id="gallery-select"><option>{{t .Lang "theme.dark"}}</option><option>{{t .Lang "theme.light"}}</option></select></div><div class="form-group"><label for="gallery-textarea">{{t .Lang "common.save"}}</label><textarea class="input" id="gallery-textarea" rows="3"></textarea></div></div>
+<div class="cluster"><input class="input input-sm" aria-label="{{t .Lang "common.search"}}" value="sm"><input class="input input-lg" aria-label="{{t .Lang "common.search"}}" value="lg"><input class="input" aria-label="{{t .Lang "common.disabled"}}" value="{{t .Lang "common.disabled"}}" disabled><input class="input" aria-label="{{t .Lang "common.save"}}" value="{{t .Lang "common.save"}}" readonly></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-form-group"><h2 id="gallery-form-group">{{t .Lang "health.field.component"}} <code>.form-group</code></h2>
+<div class="form-group"><label class="form-group-label" for="gallery-group">{{t .Lang "common.search"}}</label><input class="input" id="gallery-group" aria-describedby="gallery-group-help"><small class="form-group-help" id="gallery-group-help">{{t .Lang "common.search"}}</small></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-toggle"><h2 id="gallery-toggle">{{t .Lang "health.field.component"}} <code>.toggle</code></h2>
+<div class="grid"><label class="toggle"><input type="checkbox" role="switch"><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t .Lang "common.off"}}</span></label><label class="toggle"><input type="checkbox" role="switch" checked><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t .Lang "common.on"}}</span></label><label class="toggle"><input type="checkbox" role="switch" disabled><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t .Lang "common.disabled"}}</span></label><label class="toggle toggle-lg"><input type="checkbox" role="switch" checked disabled><span class="toggle-track"><span class="toggle-thumb"></span></span><span class="toggle-label">{{t .Lang "common.enabled"}}</span></label></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-check"><h2 id="gallery-check">{{t .Lang "health.field.component"}} <code>.check</code></h2>
+<div class="cluster"><label class="check"><input class="check-box" type="checkbox"><span class="check-label">{{t .Lang "common.off"}}</span></label><label class="check"><input class="check-box" type="checkbox" checked><span class="check-label">{{t .Lang "common.on"}}</span></label><label class="check"><input class="check-box" type="checkbox" disabled><span class="check-label">{{t .Lang "common.disabled"}}</span></label><label class="check"><input class="check-box" type="checkbox" data-js-indeterminate><span class="check-label">{{t .Lang "common.info"}}</span></label><label class="check"><input class="check-box" type="radio" name="gallery-radio"><span class="check-label">{{t .Lang "common.no"}}</span></label><label class="check"><input class="check-box" type="radio" name="gallery-radio" checked><span class="check-label">{{t .Lang "common.yes"}}</span></label></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-tile"><h2 id="gallery-tile">{{t .Lang "health.field.component"}} <code>.tile</code></h2>
+<div class="grid"><button class="tile tile-sm" type="button" aria-checked="false"><span class="tile-icon icon icon-sm" aria-hidden="true">◇</span><span class="tile-label">{{t .Lang "common.no"}}</span></button><button class="tile tile-lg" type="button" aria-checked="true"><span class="tile-icon icon icon-lg" aria-hidden="true">✓</span><span class="tile-label">{{t .Lang "common.yes"}}</span></button><button class="tile tile-xl" type="button" aria-checked="false" disabled><span class="tile-icon icon icon-xl" aria-hidden="true">◇</span><span class="tile-label">{{t .Lang "common.disabled"}}</span></button></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-badge"><h2 id="gallery-badge">{{t .Lang "health.field.component"}} <code>.badge</code></h2>
+<div class="cluster"><span class="badge badge-ok">✓ {{t .Lang "common.success"}}</span><span class="badge badge-warning">! {{t .Lang "common.warning"}}</span><span class="badge badge-error">× {{t .Lang "common.error"}}</span><span class="badge badge-info">i {{t .Lang "common.info"}}</span><span class="badge badge-neutral">• {{t .Lang "health.field.status"}}</span><span class="badge badge-sm">{{t .Lang "health.field.status"}}</span><span class="badge badge-lg">{{t .Lang "health.field.status"}}</span></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-alert"><h2 id="gallery-alert">{{t .Lang "health.field.component"}} <code>.alert</code></h2>
+<div class="stack"><div class="alert alert-info" role="status">{{t .Lang "common.info"}}</div><div class="alert alert-success" role="status">{{t .Lang "common.success"}}</div><div class="alert alert-warning" role="alert">{{t .Lang "common.warning"}}</div><div class="alert alert-error" role="alert"><strong class="alert-title">{{t .Lang "common.error"}}</strong></div></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-toast"><h2 id="gallery-toast">{{t .Lang "health.field.component"}} <code>.toast</code></h2>
+<div class="stack"><div class="toast toast-success toast-visible" role="status"><span class="toast-icon" aria-hidden="true">✓</span><span class="toast-message">{{t .Lang "common.success"}}</span><button class="toast-close" type="button" aria-label="{{t .Lang "common.close"}}">×</button><span class="toast-progress"></span></div><div class="toast toast-info toast-visible" role="status">{{t .Lang "common.info"}}</div><div class="toast toast-warning toast-visible" role="alert">{{t .Lang "common.warning"}}</div><div class="toast toast-error toast-visible" role="alert">{{t .Lang "common.error"}}</div></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-modal"><h2 id="gallery-modal">{{t .Lang "health.field.component"}} <code>.modal</code></h2>
+<button class="btn" type="button" data-js-dialog-open="gallery-modal-dialog">{{t .Lang "common.save"}}</button><dialog class="modal" id="gallery-modal-dialog" aria-labelledby="gallery-modal-title"><div class="modal-body"><h3 id="gallery-modal-title">{{t .Lang "health.field.component"}}</h3><p>{{t .Lang "common.info"}}</p><div class="modal-actions"><button class="btn btn-secondary" type="button" data-js-dialog-close>{{t .Lang "common.cancel"}}</button><button class="btn btn-primary" type="button" data-js-dialog-close>{{t .Lang "common.save"}}</button></div></div></dialog>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-table"><h2 id="gallery-table">{{t .Lang "health.field.component"}} <code>.data-table</code></h2>
+<div class="table-wrapper"><table class="data-table"><thead><tr><th scope="col" aria-sort="ascending">{{t .Lang "health.field.component"}}</th><th scope="col">{{t .Lang "health.field.status"}}</th></tr></thead><tbody><tr><td>{{t .Lang "health.field.component"}}</td><td>{{t .Lang "common.success"}}</td></tr><tr><td>{{t .Lang "health.field.component"}}</td><td>{{t .Lang "common.warning"}}</td></tr><tr><td>{{t .Lang "health.field.component"}}</td><td>{{t .Lang "common.error"}}</td></tr></tbody></table></div>
+<div class="empty-state"><svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15 15 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg><h3 class="empty-state-title">{{t .Lang "health.field.status"}}</h3><p class="page-lead">{{t .Lang "common.info"}}</p></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-navigation"><h2 id="gallery-navigation">{{t .Lang "health.field.component"}} <code>.nav-link</code></h2>
+<nav class="cluster nav-links" aria-label="{{t .Lang "nav.main_navigation"}}"><a class="nav-link" href="#gallery-button">{{t .Lang "nav.home"}}</a><a class="nav-link active" href="#gallery-navigation" aria-current="page">{{t .Lang "health.field.component"}}</a></nav>
+<div class="cluster"><button class="btn" type="button" popovertarget="gallery-nav-drawer">{{t .Lang "nav.main_navigation"}}</button></div>
+<nav class="nav-panel" id="gallery-nav-drawer" popover="auto" aria-label="{{t .Lang "nav.main_navigation"}}"><a class="nav-link" href="#gallery-button">{{t .Lang "nav.home"}}</a><a class="nav-link" href="#gallery-navigation" aria-current="page">{{t .Lang "health.field.component"}}</a></nav>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-header-footer"><h2 id="gallery-header-footer">{{t .Lang "health.field.component"}} <code>.site-header</code></h2>
+<header class="site-header"><a class="site-brand" href="/">{{.Branding.Title}}</a><nav class="nav-links"><a class="nav-link" href="/">{{t .Lang "nav.home"}}</a></nav><div class="site-header-actions"><a class="site-header-link" href="/server/preferences">{{t .Lang "common.preferences"}}</a><button class="theme-button" type="button">{{t .Lang "theme.dark"}}</button></div></header><footer class="site-footer"><nav class="cluster" aria-label="{{t .Lang "a11y.footer_navigation"}}"><a class="nav-link" href="/server/help">{{t .Lang "nav.help"}}</a></nav><p>{{.Version}}</p></footer>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-hub"><h2 id="gallery-hub">{{t .Lang "health.field.component"}} <code>.hub-list</code></h2>
+<ul class="hub-list"><li class="hub-item"><a class="hub-link" href="#gallery-input"><span class="hub-title">{{t .Lang "health.field.component"}}</span><span class="hub-desc">{{t .Lang "common.info"}}</span></a></li></ul>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-info"><h2 id="gallery-info">{{t .Lang "health.field.component"}} <code>.info-list</code></h2>
+<dl class="info-list"><dt class="info-label">{{t .Lang "health.field.status"}}</dt><dd class="info-value">{{t .Lang "common.success"}}</dd></dl>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-banner"><h2 id="gallery-banner">{{t .Lang "health.field.component"}} <code>.site-banner</code></h2>
+<div class="stack"><div class="site-banner site-banner-info" role="status">{{t .Lang "common.info"}}</div><div class="site-banner site-banner-success" role="status">{{t .Lang "common.success"}}</div><div class="site-banner site-banner-warning" role="alert">{{t .Lang "common.warning"}}</div><div class="site-banner site-banner-error" role="alert">{{t .Lang "common.error"}}</div></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-icon"><h2 id="gallery-icon">{{t .Lang "health.field.component"}} <code>.icon</code></h2>
+<div class="cluster"><span class="icon icon-sm" aria-hidden="true">●</span><span class="icon" aria-hidden="true">●</span><span class="icon icon-lg" aria-hidden="true">●</span><span class="icon icon-xl" aria-hidden="true">●</span></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-copy"><h2 id="gallery-copy">{{t .Lang "health.field.component"}} <code>.code-block</code></h2>
+<div class="code-block"><code class="copy-value" id="gallery-copy-value">{{.BaseURL}}/api/v1/templates/Go</code><button class="btn copy-btn" type="button" data-copy="gallery-copy-value" data-copied-label="{{t .Lang "common.copied"}}" aria-label="{{t .Lang "common.copy_to_clipboard"}}">{{t .Lang "common.copy_to_clipboard"}}</button></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-status"><h2 id="gallery-status">{{t .Lang "health.field.component"}} <code>.status-banner</code></h2>
+<div class="stack"><p class="status-banner status-ok">✓ {{t .Lang "common.success"}}</p><p class="status-banner status-warning">! {{t .Lang "common.warning"}}</p><p class="status-banner status-error">× {{t .Lang "common.error"}}</p><span class="status status-ok">✓ {{t .Lang "common.success"}}</span><span class="status status-warning">! {{t .Lang "common.warning"}}</span><span class="status status-error">× {{t .Lang "common.error"}}</span></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-lists"><h2 id="gallery-lists">{{t .Lang "health.field.component"}} <code>.feature-list</code></h2>
+<div class="grid stats-grid"><dl><dt>{{t .Lang "health.field.status"}}</dt><dd>{{t .Lang "common.success"}}</dd></dl><ul class="feature-list"><li class="feature-enabled">✓ {{t .Lang "common.enabled"}}</li><li class="node-list">{{t .Lang "health.field.component"}}</li></ul></div>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-cookie"><h2 id="gallery-cookie">{{t .Lang "health.field.component"}} <code>.cookie-banner</code></h2>
+<aside class="cookie-banner"><div class="cookie-banner-content"><span class="cookie-message">{{t .Lang "cookie_consent.message"}}</span><div class="cookie-buttons"><button class="btn-decline" type="button">{{t .Lang "cookie_consent.decline"}}</button><button class="btn-accept" type="button">{{t .Lang "cookie_consent.accept"}}</button></div></div></aside>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-drawer"><h2 id="gallery-drawer">{{t .Lang "health.field.component"}} <code>.nav-panel</code></h2>
+<input class="nav-checkbox" type="checkbox" id="gallery-drawer-toggle" aria-controls="gallery-drawer-panel"><label class="nav-toggle" for="gallery-drawer-toggle">{{t .Lang "nav.main_navigation"}}</label><nav class="nav-panel" id="gallery-drawer-panel" aria-label="{{t .Lang "nav.main_navigation"}}"><label class="nav-toggle" for="gallery-drawer-toggle">{{t .Lang "common.close"}}</label><a class="nav-link" href="#gallery-button">{{t .Lang "nav.home"}}</a></nav><label class="nav-overlay" for="gallery-drawer-toggle" aria-label="{{t .Lang "common.close"}}"></label>
+</section>
+
+<section class="section-card" aria-labelledby="gallery-admin"><h2 id="gallery-admin">{{t .Lang "health.field.component"}} <code>.topbar</code></h2>
+<header class="topbar"><span class="avatar" aria-hidden="true">A</span><button class="notification-bell" type="button" aria-label="{{t .Lang "common.info"}}">♢</button><details class="profile-menu"><summary class="btn">{{t .Lang "common.actions"}}</summary><a class="dropdown-item" href="#gallery-admin">{{t .Lang "common.preferences"}}</a></details></header><aside class="sidebar"><a class="nav-link" href="#gallery-admin">{{t .Lang "nav.home"}}</a></aside><footer class="admin-footer">{{t .Lang "health.field.status"}}</footer>
+</section>
+</div>
+{{end}}

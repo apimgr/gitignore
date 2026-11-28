@@ -1,13 +1,13 @@
 {{define "content"}}
 <div class="container container-md">
-<header class="page-header"><nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a href="{{path "/server/help"}}">{{t .Lang "help.back"}}</a></nav><h1 class="page-title">{{t .Lang "help.mcp_title"}}</h1><p class="page-lead">{{t .Lang "help.mcp_description"}}</p></header>
+<header class="page-header"><nav class="breadcrumb" aria-label="{{t .Lang "a11y.breadcrumb"}}"><a class="nav-link" href="{{path "/server/help"}}">{{t .Lang "help.back"}}</a></nav><h1 class="page-title">{{t .Lang "help.mcp_title"}}</h1><p class="page-lead">{{t .Lang "help.mcp_description"}}</p></header>
 <section class="section-card" id="overview" aria-labelledby="overview-title">
 <h2 id="overview-title">{{t .Lang "web.mcp.overview_title"}}</h2>
 <p>{{t .Lang "web.mcp.overview_description"}}</p>
 </section>
 <section class="section-card" id="endpoint" aria-labelledby="endpoint-title">
 <h2 id="endpoint-title">{{t .Lang "web.mcp.endpoint_title"}}</h2>
-<pre class="code-block"><code id="mcp-url" class="mcp-endpoint-text">{{.Data.url}}</code></pre><button class="btn copy-btn" type="button" aria-live="polite" data-copy="mcp-url" data-copied-label="{{t .Lang "common.copied"}}">{{t .Lang "common.copy"}}</button>
+<pre class="code-block"><code id="mcp-url" class="copy-value">{{.Data.url}}</code></pre><button class="btn copy-btn" type="button" aria-live="polite" data-copy="mcp-url" data-copied-label="{{t .Lang "common.copied"}}">{{t .Lang "common.copy"}}</button>
 <p>{{t .Lang "common.aliases"}}</p><pre class="code-block"><code id="mcp-api-url">{{.Data.apiURL}}</code></pre><button class="btn copy-btn" type="button" aria-live="polite" data-copy="mcp-api-url" data-copied-label="{{t .Lang "common.copied"}}">{{t .Lang "common.copy"}}</button><pre class="code-block"><code id="mcp-root-url">{{.Data.rootURL}}</code></pre><button class="btn copy-btn" type="button" aria-live="polite" data-copy="mcp-root-url" data-copied-label="{{t .Lang "common.copied"}}">{{t .Lang "common.copy"}}</button>
 <p>{{t .Lang "web.mcp.endpoint_instructions"}}</p>
 </section>

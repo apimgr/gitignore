@@ -76,7 +76,9 @@ func Check(ctx context.Context, client *api.Client, currentVersion, action strin
 	}
 	install := action == "yes" || (!interactive && automatic)
 	if !install && interactive {
-		fmt.Fprintf(output, "CLI update %s is available. Install it now? [y/N] ", published.Version)
+		if _, err := fmt.Fprintf(output, "CLI update %s is available. Install it now? [y/N] ", published.Version); err != nil {
+			return result, fmt.Errorf("write CLI update prompt: %w", err)
+		}
 		answer, readErr := bufio.NewReader(input).ReadString('\n')
 		if readErr != nil && !errors.Is(readErr, io.EOF) {
 			return result, readErr

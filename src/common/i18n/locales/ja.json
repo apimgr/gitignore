@@ -979,7 +979,8 @@
         "combine_requires_names": "使用法: {binary} NAME を結合...",
         "get_requires_name": "使用法: {binary} get NAME",
         "search_requires_query": "使用法: {binary} 検索クエリ",
-        "template_name_required": "{command} にはテンプレート名が必要です"
+        "template_name_required": "{command} にはテンプレート名が必要です",
+        "status_ok": "サーバーのヘルスチェックに成功しました"
       },
       "table": {
         "template": "テンプレート",
@@ -996,9 +997,9 @@
       "interactive": {
         "title": "インタラクティブモード: {binary}",
         "prompt": "コマンドまたはテンプレート名を入力します。ヘルプを表示するには「help」と入力し、終了するには「quit」と入力します。",
-        "help": "コマンド: list、search QUERY、カテゴリ、カテゴリ NAME、get NAME、combine NAME...、stats、help、quit"
+        "help": "コマンド: list、search QUERY、カテゴリ、カテゴリ NAME、get NAME、combine NAME...、stats、help、quit, status"
       },
-      "help": "{binary} {version} - gitignore 用 CLI\n\n使用法:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nコマンド:\n  list                          すべてのテンプレート名を一覧表示\n  search QUERY                  名前またはタグでテンプレートを検索\n  categories                    カテゴリを一覧表示\n  category NAME                 カテゴリ内のテンプレートを一覧表示\n  get NAME | template NAME       テンプレートを1つ表示\n  combine NAME...                テンプレートを結合（名前だけを引数にした場合の既定動作）\n  stats                         サーバーのテンプレート統計を表示\n\nフラグ:\n-h, --help                             - ヘルプを表示\n-v, --version                           - バージョンを表示\n--shell completions [SHELL]            - シェル補完を出力（SHELL省略時は自動検出）\n--shell init [SHELL]                   - シェル初期化コマンドを出力（SHELL省略時は自動検出）\n--shell help                           - シェル連携のヘルプを表示\n\n--server URL                           - サーバーURL（既定: cli.yml）\n--config NAME                          - 設定プロファイル名（既定: cli）\n--output {text|json|table}              - 出力形式（既定: text）\n--debug                                - デバッグ出力\n--color {auto|yes|no}                  - カラー出力（既定: auto）\n--lang CODE                            - 出力言語（既定: auto）\n\nシェル:\n引数なしで実行するとインタラクティブモードが起動します。\n例:\n使用例:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - gitignore 用 CLI\n\n使用法:\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nコマンド:\n  list                          すべてのテンプレート名を一覧表示\n  search QUERY                  名前またはタグでテンプレートを検索\n  categories                    カテゴリを一覧表示\n  category NAME                 カテゴリ内のテンプレートを一覧表示\n  get NAME | template NAME       テンプレートを1つ表示\n  combine NAME...                テンプレートを結合（名前だけを引数にした場合の既定動作）\n  stats                         サーバーのテンプレート統計を表示\n  status                        サーバーの状態を確認\n\nフラグ:\n-h, --help                             - ヘルプを表示\n-v, --version                           - バージョンを表示\n--shell completions [SHELL]            - シェル補完を出力（SHELL省略時は自動検出）\n--shell init [SHELL]                   - シェル初期化コマンドを出力（SHELL省略時は自動検出）\n--shell help                           - シェル連携のヘルプを表示\n\n--server URL                           - サーバーURL（既定: cli.yml）\n--config NAME                          - 設定プロファイル名（既定: cli）\n--output {text|json|table}              - 出力形式（既定: text）\n--debug                                - デバッグ出力\n--color {auto|yes|no}                  - カラー出力（既定: auto）\n--lang CODE                            - 出力言語（既定: auto）\n\nシェル:\n引数なしで実行するとインタラクティブモードが起動します。\n例:\n使用例:\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "サーバー: {server}",
       "help_label": "ヘルプを表示",
@@ -1074,7 +1075,9 @@
           "settings": "設定",
           "settings_description": "サーバー接続の構成",
           "quit": "終了",
-          "quit_description": "CLI を終了"
+          "quit_description": "CLI を終了",
+          "status": "状態",
+          "status_description": "サーバーの状態を確認"
         }
       },
       "gui": {
@@ -1569,6 +1572,9 @@
     "create_linked": "リンク済みトークンを作成",
     "name": "名前",
     "name_hint": "例: MCP クライアント",
+    "scope": "スコープ",
+    "scope_read": "読み取り専用",
+    "scope_read_write": "読み取りと書き込み",
     "expiry": "有効期限",
     "never": "なし",
     "days_7": "7 日",

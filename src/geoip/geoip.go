@@ -114,7 +114,8 @@ type Manager struct {
 	lastUpdated time.Time
 
 	// openReader opens an MMDB file; swappable in tests. Defaults to openMMDB.
-	openReader func(path string) (mmReader, error)
+	openReader       func(path string) (mmReader, error)
+	validateDatabase func(path, databaseType, probeIP string) error
 
 	// mirrorBase, when set, overrides the per-file download host (tests point
 	// this at an httptest server). Empty means use the AI.md PART 19 URLs.
@@ -126,9 +127,10 @@ type Manager struct {
 // until Load is called.
 func New(cfg config.GeoIPConfig, dataDir string) *Manager {
 	return &Manager{
-		cfg:        cfg,
-		dir:        filepath.Join(dataDir, "security", "geoip"),
-		openReader: openMMDB,
+		cfg:              cfg,
+		dir:              filepath.Join(dataDir, "security", "geoip"),
+		openReader:       openMMDB,
+		validateDatabase: validateMMDB,
 	}
 }
 
@@ -230,7 +232,7 @@ func (m *Manager) HealthStatuses(now time.Time) map[string]string {
 	}
 	out := make(map[string]string)
 	for _, id := range []string{"asn", "country", "city"} {
-		state := "error"
+		state := "degraded"
 		if loaded[id] && !m.lastUpdated.IsZero() {
 			state = "ok"
 			if now.Sub(m.lastUpdated) > 21*24*time.Hour || m.lastUpdated.After(now.Add(5*time.Minute)) {

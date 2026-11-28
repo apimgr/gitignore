@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/apimgr/gitignore/src/common/i18n"
+	"github.com/apimgr/gitignore/src/swagger"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -59,6 +60,10 @@ func (s *Server) handleAPIInfo(w http.ResponseWriter, r *http.Request) {
 			"autodiscover":     "/api/autodiscover",
 		},
 	})
+}
+
+func (s *Server) handleAPIRootSlash(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, s.requestPath(r, s.apiBasePath()), http.StatusMovedPermanently)
 }
 
 // handleAPIAutodiscover returns machine-readable server metadata for
@@ -164,12 +169,20 @@ func (s *Server) autodiscoverURLs(r *http.Request) []string {
 // handleAPITemplate returns a template's content
 func (s *Server) handleAPITemplate(w http.ResponseWriter, r *http.Request) {
 	name := chi.URLParam(r, "name")
+	if strings.HasSuffix(name, ".txt") {
+		s.handleAPITemplateText(w, r)
+		return
+	}
+	if strings.HasSuffix(name, ".json") {
+		name = strings.TrimSuffix(name, ".json")
+		r.Header.Set("Accept", "application/json")
+	}
 	s.config.Templates.HandleGetTemplate(w, r, name)
 }
 
 // handleAPITemplateJSON returns a template's metadata as JSON
 func (s *Server) handleAPITemplateJSON(w http.ResponseWriter, r *http.Request) {
-	name := chi.URLParam(r, "name")
+	name := strings.TrimSuffix(chi.URLParam(r, "name"), ".json")
 	r.Header.Set("Accept", "application/json")
 	s.config.Templates.HandleGetTemplate(w, r, name)
 }
@@ -252,7 +265,7 @@ func (s *Server) handleSwaggerUI(w http.ResponseWriter, r *http.Request) {
 		Title: i18n.Translate(i18n.LangFromContext(r.Context()), "nav.api_docs"),
 		PageCSS: []string{
 			s.requestPath(r, "/static/vendor/swagger/swagger-ui.css"),
-			s.requestPath(r, "/static/vendor/swagger/swagger-custom.css"),
+			s.generatedCSSPath(r, "swagger-theme.css", swagger.ThemeCSS()),
 		},
 		PageScripts: []string{
 			s.requestPath(r, "/static/vendor/swagger/swagger-ui-bundle.js"),
@@ -272,6 +285,12 @@ func (s *Server) handleOpenAPIJSON(w http.ResponseWriter, r *http.Request) {
 
 // handleStatic serves embedded static assets under /static/.
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	if name := strings.TrimPrefix(r.URL.Path, "/static/css/"); strings.HasPrefix(r.URL.Path, "/static/css/") {
+		if css, ok := s.generatedCSS(name); ok {
+			s.serveGeneratedCSS(w, r, css)
+			return
+		}
+	}
 	if strings.TrimPrefix(r.URL.Path, "/static/") == "css/accent.css" {
 		cfg := s.currentConfig()
 		if cfg == nil {
@@ -354,7 +373,9 @@ func (s *Server) handleCachedBrandingAsset(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	for _, character := range base {
-		if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'f') {
+		switch {
+		case character >= '0' && character <= '9', character >= 'a' && character <= 'f':
+		default:
 			http.NotFound(w, r)
 			return
 		}
@@ -508,6 +529,10 @@ function remember(request, response) {
   return response;
 }
 
+function isGeneratedStylesheet(url) {
+  return url.searchParams.has('v') && ['/static/css/runtime.css', '/static/css/swagger-theme.css', '/static/css/graphql-theme.css'].includes(url.pathname);
+}
+
 async function navigationFallback(request) {
   try {
     const cachedPage = await caches.match(request, { ignoreSearch: true });
@@ -532,6 +557,15 @@ self.addEventListener('fetch', event => {
   }
 
   if (url.pathname.startsWith('/static/')) {
+    if (isGeneratedStylesheet(url)) {
+      event.respondWith(fetch(request).then(response => {
+        if (response.ok && !response.redirected) {
+          event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, response.clone())).catch(() => {}));
+        }
+        return response;
+      }).catch(() => caches.match(request).then(cached => cached || new Response('', { status: 504, statusText: 'Gateway Timeout' }))));
+      return;
+    }
     event.respondWith(caches.match(request, { ignoreSearch: true }).then(cached => cached || fetch(request).then(response => remember(request, response)))
       .catch(() => new Response('', { status: 504, statusText: 'Gateway Timeout' })));
   }

@@ -1016,7 +1016,8 @@
         "combine_requires_names": "Utilisation : {binary} combine NAME...",
         "get_requires_name": "Utilisation : {binary} get NAME",
         "search_requires_query": "Utilisation : {binary} search QUERY",
-        "template_name_required": "Un nom de modèle est requis pour la commande {command}"
+        "template_name_required": "Un nom de modèle est requis pour la commande {command}",
+        "status_ok": "La vérification de santé du serveur a réussi"
       },
       "table": {
         "template": "Modèle",
@@ -1033,9 +1034,9 @@
       "interactive": {
         "title": "Mode interactif : {binary}",
         "prompt": "Saisissez une commande ou un nom de modèle. Tapez help pour l’aide ou quit pour quitter.",
-        "help": "Commandes : list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit"
+        "help": "Commandes : list, search QUERY, categories, category NAME, get NAME, combine NAME..., stats, help, quit, status"
       },
-      "help": "{binary} {version} - CLI pour gitignore\n\nUtilisation :\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nCommandes :\n  list                          Lister tous les noms de modèles\n  search QUERY                  Rechercher des modèles par nom ou étiquette\n  categories                    Lister les catégories\n  category NAME                 Lister les modèles d’une catégorie\n  get NAME | template NAME       Afficher un modèle\n  combine NAME...                Fusionner les modèles (par défaut lorsque les arguments sont des noms seuls)\n  stats                         Afficher les statistiques des modèles du serveur\n\nOptions :\n-h, --help                             - Afficher l’aide\n-v, --version                           - Afficher la version\n--shell completions [SHELL]            - Afficher les complétions du shell (détection automatique si SHELL est omis)\n--shell init [SHELL]                   - Afficher la commande d’initialisation du shell (détection automatique si SHELL est omis)\n--shell help                           - Afficher l’aide sur l’intégration du shell\n\n--server URL                           - URL du serveur (par défaut : cli.yml)\n--config NAME                          - Nom du profil de configuration (par défaut : cli)\n--output {text|json|table}              - Format de sortie (par défaut : text)\n--debug                                - Sortie de débogage\n--color {auto|yes|no}                  - Couleur de la sortie (par défaut : auto)\n--lang CODE                            - Langue de sortie (par défaut : auto)\n\nShells :\nExécutez sans argument pour démarrer le mode interactif.\nExemples :\nExemples :\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
+      "help": "{binary} {version} - CLI pour gitignore\n\nUtilisation :\n  {binary} [command] [args] [flags]\n  # interactive mode (no args)\n  {binary}\n\nCommandes :\n  list                          Lister tous les noms de modèles\n  search QUERY                  Rechercher des modèles par nom ou étiquette\n  categories                    Lister les catégories\n  category NAME                 Lister les modèles d’une catégorie\n  get NAME | template NAME       Afficher un modèle\n  combine NAME...                Fusionner les modèles (par défaut lorsque les arguments sont des noms seuls)\n  stats                         Afficher les statistiques des modèles du serveur\n  status                        Vérifier la santé du serveur\n\nOptions :\n-h, --help                             - Afficher l’aide\n-v, --version                           - Afficher la version\n--shell completions [SHELL]            - Afficher les complétions du shell (détection automatique si SHELL est omis)\n--shell init [SHELL]                   - Afficher la commande d’initialisation du shell (détection automatique si SHELL est omis)\n--shell help                           - Afficher l’aide sur l’intégration du shell\n\n--server URL                           - URL du serveur (par défaut : cli.yml)\n--config NAME                          - Nom du profil de configuration (par défaut : cli)\n--output {text|json|table}              - Format de sortie (par défaut : text)\n--debug                                - Sortie de débogage\n--color {auto|yes|no}                  - Couleur de la sortie (par défaut : auto)\n--lang CODE                            - Langue de sortie (par défaut : auto)\n\nShells :\nExécutez sans argument pour démarrer le mode interactif.\nExemples :\nExemples :\n  {binary} Go Node > .gitignore\n  {binary} search python\n  {binary} get Go --output json",
       "version_line": "{binary} {version} ({commit})",
       "server_label": "Serveur : {server}",
       "help_label": "Afficher l’aide",
@@ -1092,7 +1093,9 @@
           "settings": "Paramètres",
           "settings_description": "Configurer la connexion au serveur",
           "stats": "Statistiques",
-          "stats_description": "Afficher les statistiques du catalogue"
+          "stats_description": "Afficher les statistiques du catalogue",
+          "status": "État",
+          "status_description": "Vérifier la santé du serveur"
         },
         "back_help": "Échap : retour",
         "category_placeholder": "Nom de la catégorie",
@@ -1607,6 +1610,9 @@
     "create_linked": "Créer un jeton associé",
     "name": "Nom",
     "name_hint": "Par exemple : client MCP",
+    "scope": "Portée",
+    "scope_read": "Lecture seule",
+    "scope_read_write": "Lecture et écriture",
     "expiry": "Expiration",
     "never": "Jamais",
     "days_7": "7 jours",

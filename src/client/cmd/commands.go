@@ -100,6 +100,15 @@ func CmdStats(c *api.Client, p *output.Printer, format string) int {
 	return output.ExitSuccess
 }
 
+// CmdStatus reports whether the configured server's health endpoint is reachable.
+func CmdStatus(c *api.Client, p *output.Printer) int {
+	if err := c.Healthz(); err != nil {
+		return handleAPIError(err, p)
+	}
+	fmt.Println(text("cli.client.command.status_ok"))
+	return output.ExitSuccess
+}
+
 // CmdGetTemplate implements `gitignore-cli get NAME` / `template NAME`.
 func CmdGetTemplate(c *api.Client, p *output.Printer, format, name string) int {
 	if strings.TrimSpace(name) == "" {

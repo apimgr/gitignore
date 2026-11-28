@@ -4,7 +4,7 @@
 <section class="section-card" aria-labelledby="contact-information">
 <h2 id="contact-information">{{t .Lang "web.contact.information_title"}}</h2>
 <p>{{t .Lang "web.contact.information_description"}}</p>
-{{if .Data.error}}<p class="alert alert-danger" role="alert">{{.Data.error}}</p>{{end}}
+{{if .Data.error}}<p class="alert alert-error" role="alert">{{.Data.error}}</p>{{end}}
 {{if .Data.success}}<p class="alert alert-success" role="status">{{.Data.success}}</p>{{end}}
 </section>
 {{if .Data.showChooser}}

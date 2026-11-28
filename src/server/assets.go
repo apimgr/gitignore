@@ -10,6 +10,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -56,7 +57,7 @@ func init() {
 	pages := []string{
 		"home", "search", "template", "combine", "categories", "list", "stats", "docs", "cli",
 		"server", "about", "privacy", "contact", "help", "mcp_help", "preferences", "preferences_sync", "preferences_tokens", "terms", "dpo", "security", "security_policy", "security_thanks", "security_report_status", "error",
-		"swagger_ui", "graphql_ui", "healthz",
+		"swagger_ui", "graphql_ui", "healthz", "debug_components",
 	}
 	partials := []string{
 		"template/partial/head.tmpl",
@@ -130,6 +131,7 @@ type PageData struct {
 	Dir                         string
 	Theme                       string
 	AccentCSS                   string
+	RuntimeCSS                  string
 	Path                        string
 	NextTheme                   string
 	LanguageName                string
@@ -314,6 +316,11 @@ func (s *Server) renderPageStatus(w http.ResponseWriter, r *http.Request, page s
 		data.APIBase = s.requestPath(r, s.apiBasePath())
 	}
 	cfg := s.currentConfig()
+	if data.RuntimeCSS == "" {
+		if css, ok := s.generatedCSS("runtime.css"); ok {
+			data.RuntimeCSS = s.generatedCSSPath(r, "runtime.css", css)
+		}
+	}
 	if data.Description == "" {
 		if cfg != nil && strings.TrimSpace(cfg.Server.Branding.Description) != "" {
 			data.Description = cfg.Server.Branding.Description
@@ -542,7 +549,11 @@ func (s *Server) cacheRemoteBrandingImage(ctx context.Context, rawURL string) st
 		return ""
 	}
 	temporaryName := temporary.Name()
-	defer os.Remove(temporaryName)
+	defer func() {
+		if err := os.Remove(temporaryName); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("branding cache temporary file cleanup failed")
+		}
+	}()
 	if err := temporary.Chmod(0600); err != nil {
 		_ = temporary.Close()
 		return ""
@@ -645,7 +656,9 @@ func isPublicSEOPage(path string) bool {
 
 func validSEOName(name string) bool {
 	for _, r := range name {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || strings.ContainsRune(":_.-", r)) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', strings.ContainsRune(":_.-", r):
+		default:
 			return false
 		}
 	}

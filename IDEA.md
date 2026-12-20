@@ -121,7 +121,7 @@ Template retrieval and composition use the embedded catalog and do not call exte
 
 ### Homepage
 
-- **Title:** Browse templates on gitignore.
+- **Title:** Browse `.gitignore` templates.
 - **Description:** Browse, search, and combine `.gitignore` templates, or use the API.
 - **Lead component, actions, stats, and sections:** None are configured; the homepage shows the title and description only.
 

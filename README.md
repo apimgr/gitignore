@@ -121,6 +121,7 @@ The default versioned API base is `/api/v1`; operators may configure the version
 | `GET /api/v1/combine?templates={names}` | Compose comma-separated templates |
 | `GET /api/v1/categories` | List template categories |
 | `GET /api/v1/stats` | Catalog statistics |
+| `GET /api/v1/homepage` | Localized public homepage data |
 | `POST /api/v1/server/graphql` | Read-only GraphQL query |
 | `GET /api/v1/server/graphql?query=...` | Read-only GraphQL query, including the no-JavaScript help form |
 | `POST /api/graphql` | Current-version GraphQL alias |

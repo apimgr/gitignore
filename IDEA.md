@@ -119,6 +119,12 @@ Template retrieval and composition use the embedded catalog and do not call exte
 
 **What is NOT compatible (intentionally out of scope):** gitignore.io's web UI routes (`/`, `?templates=...`), its Slack/analytics integrations, and any endpoint not listed above. Our own richer API (`/api/{api_version}/templates`, composer, GraphQL) remains the canonical, documented interface — the gitignore.io routes exist purely as a compatibility shim for existing external tooling.
 
+### Homepage
+
+- **Title:** Browse templates on gitignore.
+- **Description:** Browse, search, and combine `.gitignore` templates, or use the API.
+- **Lead component, actions, stats, and sections:** None are configured; the homepage shows the title and description only.
+
 ### API routes
 
 All project-defined API routes are public and read-only. Template routes use the embedded catalog and return JSON by default, with plain text on the `.txt` routes; explicit `Accept` headers may select the representation where supported.

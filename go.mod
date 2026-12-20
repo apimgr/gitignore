@@ -11,7 +11,7 @@ require (
 	github.com/chromedp/chromedp v0.21.0
 	github.com/cretz/bine v0.2.0
 	github.com/go-acme/lego/v5 v5.7.0
-	github.com/go-chi/chi/v5 v5.2.3
+	github.com/go-chi/chi/v5 v5.3.0
 	github.com/gogpu/gogpu v0.54.1
 	github.com/gogpu/ui v0.1.55
 	github.com/graph-gophers/graphql-go v1.10.3

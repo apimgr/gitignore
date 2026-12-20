@@ -16,6 +16,69 @@
     white-space: pre-wrap;
   }
 
+  .banner-dock {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: 0;
+    z-index: var(--z-banner);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .banner-dock > :last-child {
+    padding-block-end: env(safe-area-inset-bottom);
+  }
+
+  .cookie-banner {
+    position: static;
+    inset: auto;
+    z-index: auto;
+    inline-size: 100%;
+    padding-block: 0;
+    padding-inline: 0;
+    border-block-start: var(--border-width) solid var(--color-border-strong);
+    background: var(--color-bg-card);
+    color: var(--color-text);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .cookie-banner-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-3);
+    max-inline-size: var(--container-xl);
+    margin-inline: auto;
+    padding-block: var(--space-3);
+    padding-inline: var(--space-4);
+  }
+
+  .cookie-message {
+    flex: 1;
+    text-align: center;
+    font-size: var(--font-size-sm);
+    line-height: 1.4;
+  }
+
+  .cookie-buttons {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+  }
+
+  .cookie-buttons form { display: flex; }
+  .cookie-banner .policy-link { color: var(--color-primary); }
+
+  .banner-dock > .site-banner {
+    flex: 0 0 auto;
+    border-block-start: var(--border-width) solid var(--color-border-strong);
+  }
+
+  .banner-dock > .site-banner .btn { flex: 0 0 auto; }
+
   .token-layout { display: grid; gap: var(--space-4); }
   .token-layout-primary, .token-layout-linked { min-inline-size: 0; }
   .token-list { display: grid; gap: var(--space-4); margin-block: var(--space-0); margin-inline: var(--space-0); padding-inline: var(--space-0); list-style: none; }
@@ -30,6 +93,16 @@
   @media (min-width: 768px) {
     .token-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .token-form-fields { grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+  }
+
+  @media (min-width: 640px) {
+    .cookie-banner-content {
+      flex-direction: row;
+      justify-content: space-between;
+      gap: var(--space-6);
+    }
+
+    .cookie-message { text-align: start; }
   }
 
   /* lg */

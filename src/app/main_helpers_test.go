@@ -64,8 +64,8 @@ func TestCheckHealthSuccessfulServer(t *testing.T) {
 }
 
 func TestStartupURLsUseOnlyResolvedDisplayHost(t *testing.T) {
-	urls := startupURLs("example.test", "80,443", "/app", "v2", false)
-	if len(urls) != 4 || urls[0] != "http://example.test/app" || urls[2] != "https://example.test/app" {
+	urls := startupURLs("example.test", "80,443", false)
+	if len(urls) != 2 || urls[0] != "http://example.test" || urls[1] != "https://example.test" {
 		t.Fatalf("startupURLs() = %#v", urls)
 	}
 	for _, value := range urls {
@@ -73,7 +73,10 @@ func TestStartupURLsUseOnlyResolvedDisplayHost(t *testing.T) {
 			t.Errorf("startup URL contains a loopback host: %s", value)
 		}
 	}
-	if got := startupURLs("", "64000", "/", "v1", false); len(got) != 0 {
+	if got := startupURLs("2001:db8::1", "8443", true); len(got) != 1 || got[0] != "https://[2001:db8::1]:8443" {
+		t.Fatalf("startupURLs() did not bracket an IPv6 listener address: %#v", got)
+	}
+	if got := startupURLs("", "64000", false); len(got) != 0 {
 		t.Fatalf("unresolved startup host produced URLs: %#v", got)
 	}
 }

@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// ConsoleMu serializes console log lines with the one-write startup banner.
+var ConsoleMu sync.Mutex
+
 // Entry is one plain-text log event.
 type Entry struct {
 	Time    time.Time

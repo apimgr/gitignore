@@ -6,6 +6,14 @@
     "direction": "ltr",
     "version": "1.0.0"
   },
+  "format": {
+    "date": "02/01/2006",
+    "time": "15:04",
+    "datetime": "02/01/2006 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789"
+  },
   "common": {
     "select_language": "Choisir la langue",
     "save": "Enregistrer",
@@ -446,6 +454,7 @@
     "installed": "Application installée",
     "offline_message": "Aucune connexion Internet. Affichage du contenu mis en cache.",
     "recovery": {
+      "reconnecting": "Reconnexion au serveur…",
       "title": "La récupération de la page a échoué",
       "message": "Vérifiez votre connexion, puis rechargez la page."
     }
@@ -801,6 +810,7 @@
         "mcp_call": "Appeler le point de terminaison HTTP MCP Streamable",
         "mcp_help": "Configuration MCP et métadonnées des outils",
         "openapi_document": "Document OpenAPI",
+        "homepage": "Obtenir les données localisées de la page d’accueil",
         "owner_token_create": "Créer un jeton de propriétaire associé",
         "owner_tokens_list": "Lister les jetons de propriétaire ; leurs valeurs sont toujours masquées",
         "preferences_export": "Exporter les préférences invité",
@@ -992,6 +1002,12 @@
     "requires_privileges": "{action} nécessite des privilèges élevés.",
     "escalate_prompt": "Élever les privilèges ? [O/n] : ",
     "running_in_mode_label": "Mode",
+    "banner_running_as_label": "exécuté en tant que",
+    "banner_listening_label": "à l’écoute sur",
+    "banner_smtp_label": "smtp",
+    "banner_admin_token_label": "jeton administrateur",
+    "banner_shown_once": "affiché une fois",
+    "banner_started_label": "démarré le",
     "update_branch_usage": "Définir le canal de mise à jour : stable, beta ou devel (alias : daily, rolling, dev, development)",
     "invalid_update_branch": "Canal de mise à jour invalide. Canaux valides : stable, beta, devel.",
     "client": {
@@ -1641,6 +1657,25 @@
     "search_results": "{count} résultats de recherche trouvés",
     "breadcrumb": "Fil d’Ariane",
     "footer_navigation": "Navigation de pied de page"
+  },
+  "homepage": {
+    "title": "Parcourez les modèles .gitignore",
+    "description": "Bienvenue sur {project_name}. Parcourez, recherchez et combinez des modèles .gitignore, ou utilisez l’API."
+  },
+  "update": {
+    "available": "Une mise à jour est disponible.",
+    "now": "Mettre à jour",
+    "later": "Plus tard",
+    "reload": "Enregistrez ou annulez vos modifications pour recharger."
+  },
+  "offline": {
+    "title": "Hors ligne",
+    "heading": "Vous êtes hors ligne",
+    "message": "Cette page n’a pas pu être chargée et aucune copie en cache n’est disponible. Vérifiez votre connexion et réessayez.",
+    "unavailable_title": "Indisponible",
+    "unavailable_heading": "Cette page n’a pas pu être chargée",
+    "unavailable_message": "Le site n’a pas répondu. Il est peut-être en cours de redémarrage ; cette page réessaiera automatiquement.",
+    "reload": "Recharger"
   },
   "web": {
     "about": {

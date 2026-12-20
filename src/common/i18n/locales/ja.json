@@ -6,6 +6,14 @@
     "direction": "ltr",
     "version": "1.0.0"
   },
+  "format": {
+    "date": "2006/01/02",
+    "time": "15:04",
+    "datetime": "2006/01/02 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789"
+  },
   "common": {
     "select_language": "言語を選択",
     "save": "保存",
@@ -446,6 +454,7 @@
     "installed": "アプリがインストールされました",
     "offline_message": "インターネット接続がありません。キャッシュされたコンテンツを表示しています。",
     "recovery": {
+      "reconnecting": "サーバーに再接続しています…",
       "title": "ページを復旧できませんでした",
       "message": "接続を確認して、ページを再読み込みしてください。"
     }
@@ -745,6 +754,7 @@
         "mcp_call": "MCP Streamable HTTP エンドポイントの呼び出し",
         "mcp_help": "MCP セットアップとツールのメタデータ",
         "openapi_document": "OpenAPI ドキュメント",
+        "homepage": "ローカライズされたホームページデータを取得します",
         "owner_token_create": "リンクされた所有者トークンを作成します",
         "owner_tokens_list": "所有者トークンをリストします。トークン値は常にマスクされます",
         "preferences_export": "ゲスト設定のエクスポート",
@@ -954,6 +964,12 @@
     "requires_privileges": "{action} には昇格された権限が必要です。",
     "escalate_prompt": "昇格しますか？ [Y/n]: ",
     "running_in_mode_label": "モード",
+    "banner_running_as_label": "実行ユーザー",
+    "banner_listening_label": "リッスン中",
+    "banner_smtp_label": "smtp",
+    "banner_admin_token_label": "管理者トークン",
+    "banner_shown_once": "一度だけ表示",
+    "banner_started_label": "起動日時",
     "update_branch_usage": "更新チャネルを設定: stable、beta、devel（別名: daily、rolling、dev、development）",
     "invalid_update_branch": "更新チャネルが無効です。有効なチャネル: stable、beta、devel。",
     "server_help": "{binary} {version}\n\nUsage: {binary} [options]\n\n情報:\n  -h, --help                     Show help\n  -v, --version                  Show version\n  --status                       Show server status and health (exit 0 = healthy)\n\nシェルの統合:\n  --shell completions [SHELL]    Print shell completions\n  --shell init [SHELL]           Print shell init command\n  --shell help                   Show shell help\n\nサーバー構成:\n  --mode {production|development|debug} Application mode (default: production)\n  --config DIR                   Config directory\n  --data DIR                     Data directory\n  --cache DIR                    Cache directory\n  --log DIR                      Log directory\n  --backup DIR                   Backup directory\n  --pid FILE                     PID file path\n  --address ADDR                 Listen address (default: [::])\n  --port PORT                    Listen port (default: random 64xxx, 80 in container)\n  --baseurl PATH                 URL path prefix (default: /)\n  --i2p                          Enable the I2P eepsite\n  --daemon                       Run as daemon (detach from terminal)\n  --debug                        Enable debug mode\n  --color {auto|yes|no}          Color output (default: auto)\n  --lang CODE                    Language for output (default: auto)\n\nサービスコマンド:\n  --service start       Start the service\n  --service stop        Stop the service\n  --service restart     Restart the service\n  --service reload      Reload configuration\n  --service status      Show service status\n  --service --install   Install as system service\n  --service --uninstall Remove system service\n\nメンテナンスコマンド:\n  --maintenance backup [file]   Backup configuration and data\n  --maintenance backup test [FILE] Verify the archived PGP keypair without restoring\n  --maintenance restore [file]  Restore from backup\n  --maintenance update          Check for and install updates\n  --maintenance pgp <action>    Manage the project security keypair\n  --maintenance security list|show|update  Manage disclosure report metadata (root)\n  --maintenance secret rotate installation_secret|encryption_key  プロジェクトシークレットをローテーション（トークンと確認が必要）\n\n更新コマンド:\n  --update check                Check for updates\n  --update yes                  Install latest update\n  --update branch BRANCH        {update_branch_usage}\n\nスケジューラコマンド:\n  scheduler list                List all scheduled tasks and status\n  scheduler show <id>           Show task details\n  scheduler run <id>            Run a task immediately\n  scheduler enable <id>         Enable a task\n  scheduler disable <id>        Disable a task\n  scheduler history <id>        Show a task's last recorded run\n\n電子メールコマンド:\n  email test [recipient]        Send a test email to verify SMTP\n  email status                  Show SMTP configuration and reachability\n  email validate                Validate all email templates\n\nEnvironment Variables (runtime):\n  PORT           Server port\n  LISTEN         Listen address\n  MODE           Application mode\n  DOMAIN         FQDN override\n  SMTP_HOST      SMTP server host (overrides config)\n  SMTP_PORT      SMTP server port (default 587)\n  SMTP_USERNAME  SMTP auth username\n  SMTP_PASSWORD  SMTP auth password\n  SMTP_TLS       TLS mode: auto, starttls, tls, none\n  SMTP_FROM_NAME Envelope From display name\n  SMTP_FROM_EMAIL Envelope From address\n\nEnvironment Variables (init-only, first run):\n  CONFIG_DIR    Configuration directory\n  DATA_DIR      Data directory\n  DATABASE_DIR Database directory (default: {data}/db)\n  CACHE_DIR     Cache directory\n  LOG_DIR      Log directory\n  BACKUP_DIR   Backup directory\n\nConfiguration:\n  Root:    /etc/apimgr/gitignore/server.yml\n  User:    ~/.config/apimgr/gitignore/server.yml\n  Docker:  /config/server.yml",
@@ -1626,6 +1642,25 @@
       "query_values_scalar": "クエリ値はスカラーでなければなりません。",
       "unknown_tool_argument": "不明なツール引数です。"
     }
+  },
+  "homepage": {
+    "title": ".gitignoreテンプレートを探す",
+    "description": "{project_name}へようこそ。.gitignore テンプレートの閲覧、検索、結合、または API の利用ができます。"
+  },
+  "update": {
+    "available": "アップデートを利用できます。",
+    "now": "今すぐ更新",
+    "later": "後で",
+    "reload": "変更を保存または破棄してから再読み込みしてください。"
+  },
+  "offline": {
+    "title": "オフライン",
+    "heading": "オフラインです",
+    "message": "このページを読み込めず、利用できるキャッシュもありません。接続を確認してもう一度お試しください。",
+    "unavailable_title": "利用できません",
+    "unavailable_heading": "このページを読み込めませんでした",
+    "unavailable_message": "サイトから応答がありません。再起動中の可能性があります。このページは自動的に再試行します。",
+    "reload": "再読み込み"
   },
   "web": {
     "about": {

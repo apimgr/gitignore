@@ -6,6 +6,14 @@
     "direction": "ltr",
     "version": "1.0.0"
   },
+  "format": {
+    "date": "2006/01/02",
+    "time": "15:04",
+    "datetime": "2006/01/02 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789"
+  },
   "common": {
     "select_language": "选择语言",
     "save": "保存",
@@ -446,6 +454,7 @@
     "installed": "应用已安装",
     "offline_message": "无网络连接。正在显示缓存内容。",
     "recovery": {
+      "reconnecting": "正在重新连接服务器…",
       "title": "页面恢复失败",
       "message": "请检查网络连接，然后重新加载页面。"
     }
@@ -745,6 +754,7 @@
         "mcp_call": "调用 MCP Streamable HTTP 端点",
         "mcp_help": "MCP 设置和工具元数据",
         "openapi_document": "OpenAPI 文档",
+        "homepage": "获取本地化主页数据",
         "owner_token_create": "创建链接所有者代币",
         "owner_tokens_list": "列出所有者代币；令牌值始终被屏蔽",
         "preferences_export": "导出访客首选项",
@@ -954,6 +964,12 @@
     "requires_privileges": "{action} 需要提升的权限。",
     "escalate_prompt": "是否提升权限？[Y/n]：",
     "running_in_mode_label": "模式",
+    "banner_running_as_label": "运行用户",
+    "banner_listening_label": "监听地址",
+    "banner_smtp_label": "smtp",
+    "banner_admin_token_label": "管理令牌",
+    "banner_shown_once": "仅显示一次",
+    "banner_started_label": "启动时间",
     "update_branch_usage": "设置更新通道：stable、beta 或 devel（别名：daily、rolling、dev、development）",
     "invalid_update_branch": "更新通道无效。有效通道：stable、beta、devel。",
     "server_help": "{binary} {version}\n\nUsage: {binary} [options]\n\n信息：\n  -h, --help                     Show help\n  -v, --version                  Show version\n  --status                       Show server status and health (exit 0 = healthy)\n\nShell Integration:\n  --shell completions [SHELL]    Print shell completions\n  --shell init [SHELL]           Print shell init command\n  --shell help                   Show shell help\n\nServer Configuration:\n  --mode {production|development|debug} Application mode (default: production)\n  --config DIR                   Config directory\n  --data DIR                     Data directory\n  --cache DIR                    Cache directory\n  --log DIR                      Log directory\n  --backup DIR                   Backup directory\n  --pid FILE                     PID file path\n  --address ADDR                 Listen address (default: [::])\n  --port PORT                    Listen port (default: random 64xxx, 80 in container)\n  --baseurl PATH                 URL path prefix (default: /)\n  --i2p                          Enable the I2P eepsite\n  --daemon                       Run as daemon (detach from terminal)\n  --debug                        Enable debug mode\n  --color {auto|yes|no}          Color output (default: auto)\n  --lang CODE                    Language for output (default: auto)\n\nService Commands:\n  --service start       Start the service\n  --service stop        Stop the service\n  --service restart     Restart the service\n  --service reload      Reload configuration\n  --service status      Show service status\n  --service --install   Install as system service\n  --service --uninstall Remove system service\n\nMaintenance Commands:\n  --maintenance backup [file]   Backup configuration and data\n  --maintenance backup test [FILE] Verify the archived PGP keypair without restoring\n  --maintenance restore [file]  Restore from backup\n  --maintenance update          Check for and install updates\n  --maintenance pgp <action>    Manage the project security keypair\n  --maintenance security list|show|update  Manage disclosure report metadata (root)\n  --maintenance secret rotate installation_secret|encryption_key  轮换项目密钥（需要操作员令牌和确认）\n\nUpdate Commands:\n  --update check                Check for updates\n  --update yes                  Install latest update\n  --update branch BRANCH        {update_branch_usage}\n\nScheduler Commands:\n  scheduler list                List all scheduled tasks and status\n  scheduler show <id>           Show task details\n  scheduler run <id>            Run a task immediately\n  scheduler enable <id>         Enable a task\n  scheduler disable <id>        Disable a task\n  scheduler history <id>        Show a task's last recorded run\n\nEmail Commands:\n  email test [recipient]        Send a test email to verify SMTP\n  email status                  Show SMTP configuration and reachability\n  email validate                Validate all email templates\n\nEnvironment Variables (runtime):\n  PORT           Server port\n  LISTEN         Listen address\n  MODE           Application mode\n  DOMAIN         FQDN override\n  SMTP_HOST      SMTP server host (overrides config)\n  SMTP_PORT      SMTP server port (default 587)\n  SMTP_USERNAME  SMTP auth username\n  SMTP_PASSWORD  SMTP auth password\n  SMTP_TLS       TLS mode: auto, starttls, tls, none\n  SMTP_FROM_NAME Envelope From display name\n  SMTP_FROM_EMAIL Envelope From address\n\nEnvironment Variables (init-only, first run):\n  CONFIG_DIR    Configuration directory\n  DATA_DIR      Data directory\n  DATABASE_DIR Database directory (default: {data}/db)\n  CACHE_DIR     Cache directory\n  LOG_DIR      Log directory\n  BACKUP_DIR   Backup directory\n\nConfiguration:\n  Root:    /etc/apimgr/gitignore/server.yml\n  User:    ~/.config/apimgr/gitignore/server.yml\n  Docker:  /config/server.yml",
@@ -1626,6 +1642,25 @@
       "query_values_scalar": "Query values must be scalar.",
       "unknown_tool_argument": "未知的工具参数。"
     }
+  },
+  "homepage": {
+    "title": "浏览 .gitignore 模板",
+    "description": "欢迎使用 {project_name}。浏览、搜索和组合 .gitignore 模板，或使用 API。"
+  },
+  "update": {
+    "available": "有可用更新。",
+    "now": "立即更新",
+    "later": "稍后",
+    "reload": "保存或放弃更改后重新加载。"
+  },
+  "offline": {
+    "title": "离线",
+    "heading": "当前处于离线状态",
+    "message": "无法加载此页面，也没有可用的缓存副本。请检查网络连接后重试。",
+    "unavailable_title": "无法访问",
+    "unavailable_heading": "无法加载此页面",
+    "unavailable_message": "网站未响应，可能正在重启；此页面会自动重试。",
+    "reload": "重新加载"
   },
   "web": {
     "about": {

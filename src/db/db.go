@@ -238,28 +238,23 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 	if remoteOnline {
 		// Reconcile schema drift and create the schema in one write transaction.
 		if err := writeWithDB(ctx, c, driverName == "sqlite", "database schema", func(tx *sql.Tx) error {
-			if err := migrateSchema(ctx, tx); err != nil {
-				return fmt.Errorf("failed to migrate schema: %w", err)
-			}
+			// Phase 1 creates missing tables only; existing table key types remain untouched.
 			if err := createSchema(ctx, tx); err != nil {
-				return fmt.Errorf("failed to create schema: %w", err)
+				return fmt.Errorf("failed to create schema tables: %w", err)
+			}
+			// Phase 2 adds every column needed by data migrations and indexes.
+			if err := addSchemaColumns(ctx, tx); err != nil {
+				return fmt.Errorf("failed to add schema columns: %w", err)
+			}
+			// Phase 3 rewrites legacy data only after all destination columns exist.
+			if err := migrateSchemaData(ctx, tx); err != nil {
+				return fmt.Errorf("failed to migrate schema data: %w", err)
 			}
 			column, err := migrateOwnerTokenPublicIDs(ctx, tx)
 			if err != nil {
 				return fmt.Errorf("failed to migrate owner token public IDs: %w", err)
 			}
 			tokenIDColumn = column
-			for _, statement := range []string{
-				"CREATE UNIQUE INDEX IF NOT EXISTS idx_security_thanks_tracking_id ON security_thanks(tracking_id)",
-				"CREATE UNIQUE INDEX IF NOT EXISTS idx_app_secrets_name ON app_secrets(name) WHERE name IS NOT NULL",
-			} {
-				if _, err := tx.ExecContext(ctx, statement); err != nil {
-					return fmt.Errorf("failed to create database index: %w", err)
-				}
-			}
-			if err := ensureColumn(ctx, tx, "app_secrets", "name", "TEXT"); err != nil {
-				return fmt.Errorf("failed to migrate secret names: %w", err)
-			}
 			if err := migrateCanonicalState(ctx, tx); err != nil {
 				return fmt.Errorf("failed to migrate canonical server state: %w", err)
 			}
@@ -269,14 +264,12 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 			if err := initializeGeneratedAppSecrets(ctx, tx); err != nil {
 				return fmt.Errorf("failed to initialize generated application secrets: %w", err)
 			}
-			if err := ensureColumn(ctx, tx, "api_tokens", "token_last4", "TEXT NOT NULL DEFAULT ''"); err != nil {
-				return fmt.Errorf("failed to migrate owner token confirmation metadata: %w", err)
-			}
-			if err := ensureColumn(ctx, tx, "api_tokens", "scope", "TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))"); err != nil {
-				return fmt.Errorf("failed to migrate owner token scopes: %w", err)
-			}
 			if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`); err != nil {
 				return fmt.Errorf("failed to migrate primary owner token scopes: %w", err)
+			}
+			// Phase 4 creates indexes after every referenced column is present.
+			if err := createSchemaIndexes(ctx, tx); err != nil {
+				return fmt.Errorf("failed to create schema indexes: %w", err)
 			}
 			return nil
 		}); err != nil {
@@ -862,8 +855,8 @@ func ConnectionPoolStats() sql.DBStats {
 	return current.Stats()
 }
 
-// migrateSchema drops tables whose on-disk shape predates the current schema
-// so the subsequent CREATE TABLE IF NOT EXISTS can recreate them correctly.
+// migrateSchema adds canonical columns and performs only the specification-defined
+// security_reports column rename; existing table and primary-key shapes stay intact.
 func migrateSchema(ctx context.Context, c queryExecutor) error {
 	// Legacy scheduler state is copied into scheduler_tasks after the canonical
 	// table is created. Keep the source table intact: schema updates are additive.
@@ -890,7 +883,8 @@ func migrateSchema(ctx context.Context, c queryExecutor) error {
 		for _, column := range []struct{ name, definition string }{
 			{"security_id", "TEXT NOT NULL DEFAULT ''"}, {"body_alg", "TEXT NOT NULL DEFAULT 'aes-256-gcm'"}, {"contact_enc", "BLOB"},
 			{"credit_pref", "TEXT NOT NULL DEFAULT 'no'"}, {"credit_name", "TEXT"}, {"cve_requested", "BOOLEAN NOT NULL DEFAULT FALSE"},
-			{"researcher_comment", "TEXT NOT NULL DEFAULT ''"}, {"updated_at", "DATETIME NOT NULL DEFAULT ''"}, {"token_last_used", "DATE"},
+			{"researcher_comment", "TEXT NOT NULL DEFAULT ''"}, {"disclosure_date", "TEXT NOT NULL DEFAULT ''"},
+			{"updated_at", "DATETIME NOT NULL DEFAULT ''"}, {"token_last_used", "DATE"}, {"closed_at", "DATETIME"},
 		} {
 			exists, err := columnExists(ctx, c, "security_reports", column.name)
 			if err != nil {
@@ -902,31 +896,82 @@ func migrateSchema(ctx context.Context, c queryExecutor) error {
 				}
 			}
 		}
-		hasLegacyComment, err := columnExists(ctx, c, "security_reports", "status_comment")
-		if err != nil {
-			return err
-		}
-		if hasLegacyComment {
-			if _, err := c.ExecContext(ctx, "UPDATE security_reports SET researcher_comment = status_comment WHERE researcher_comment = '' AND status_comment <> ''"); err != nil {
-				return err
-			}
-		}
-		hasLegacyStatusDay, err := columnExists(ctx, c, "security_reports", "last_status_access_day")
-		if err != nil {
-			return err
-		}
-		if hasLegacyStatusDay {
-			if _, err := c.ExecContext(ctx, "UPDATE security_reports SET token_last_used = last_status_access_day WHERE token_last_used IS NULL AND last_status_access_day <> ''"); err != nil {
-				return err
-			}
-		}
-		if _, err := c.ExecContext(ctx, `UPDATE security_reports SET updated_at = COALESCE(NULLIF(updated_at, ''), created_at, CURRENT_TIMESTAMP)
-			WHERE updated_at IS NULL OR updated_at = ''`); err != nil {
+	}
+	return nil
+}
+
+func migrateSchemaData(ctx context.Context, c queryExecutor) error {
+	securityTable, err := columnExists(ctx, c, "security_reports", "tracking_id")
+	if err != nil || !securityTable {
+		return err
+	}
+	hasLegacyComment, err := columnExists(ctx, c, "security_reports", "status_comment")
+	if err != nil {
+		return err
+	}
+	if hasLegacyComment {
+		if _, err := c.ExecContext(ctx, "UPDATE security_reports SET researcher_comment = status_comment WHERE researcher_comment = '' AND status_comment <> ''"); err != nil {
 			return err
 		}
 	}
-	// Older builds stored an integer id alongside tracking_id. Keep that
-	// historical column and data; the canonical lookup key remains tracking_id.
+	hasLegacyStatusDay, err := columnExists(ctx, c, "security_reports", "last_status_access_day")
+	if err != nil {
+		return err
+	}
+	if hasLegacyStatusDay {
+		if _, err := c.ExecContext(ctx, "UPDATE security_reports SET token_last_used = last_status_access_day WHERE token_last_used IS NULL AND last_status_access_day <> ''"); err != nil {
+			return err
+		}
+	}
+	_, err = c.ExecContext(ctx, `UPDATE security_reports SET updated_at = COALESCE(NULLIF(updated_at, ''), created_at, CURRENT_TIMESTAMP)
+		WHERE updated_at IS NULL OR updated_at = ''`)
+	return err
+}
+
+func addSchemaColumns(ctx context.Context, c queryExecutor) error {
+	if err := migrateSchema(ctx, c); err != nil {
+		return err
+	}
+	for _, column := range []struct{ table, name, definition string }{
+		{"app_secrets", "name", "TEXT"},
+		{"api_tokens", "token_last4", "TEXT NOT NULL DEFAULT ''"},
+		{"api_tokens", "scope", "TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))"},
+	} {
+		if err := ensureColumn(ctx, c, column.table, column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	idType, err := columnExists(ctx, c, "api_tokens", "public_id")
+	if err != nil {
+		return err
+	}
+	if !idType {
+		rows, err := c.QueryContext(ctx, "PRAGMA table_info(api_tokens)")
+		if err != nil {
+			return err
+		}
+		integerID := false
+		for rows.Next() {
+			var ordinal, notNull, primaryKey int
+			var name, declaredType string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&ordinal, &name, &declaredType, &notNull, &defaultValue, &primaryKey); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if name == "id" && strings.EqualFold(strings.TrimSpace(declaredType), "INTEGER") {
+				integerID = true
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if integerID {
+			if err := ensureColumn(ctx, c, "api_tokens", "public_id", "TEXT"); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -962,13 +1007,11 @@ CREATE TABLE IF NOT EXISTS rate_limits (
     window_start INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
     updated_at   INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 );
-CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start);
 CREATE TABLE IF NOT EXISTS rate_limit_events (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     key          TEXT NOT NULL,
     occurred_at  INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_rate_limit_events_key_time ON rate_limit_events(key, occurred_at);
 
 CREATE TABLE IF NOT EXISTS audit_log (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -982,10 +1025,6 @@ CREATE TABLE IF NOT EXISTS audit_log (
     details     TEXT,
     success     INTEGER NOT NULL DEFAULT 1
 );
-CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_log(timestamp);
-CREATE INDEX IF NOT EXISTS idx_audit_category ON audit_log(category);
-CREATE INDEX IF NOT EXISTS idx_audit_actor_ip ON audit_log(actor_ip);
-CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_log(target_type, target_id);
 
 CREATE TABLE IF NOT EXISTS scheduler_tasks (
     id          TEXT PRIMARY KEY,
@@ -1008,8 +1047,6 @@ CREATE TABLE IF NOT EXISTS scheduler_history (
     error       TEXT,
     duration_ms INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_scheduler_history_task ON scheduler_history(task_id);
-CREATE INDEX IF NOT EXISTS idx_scheduler_history_started ON scheduler_history(started_at);
 
 CREATE TABLE IF NOT EXISTS backups (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1021,7 +1058,6 @@ CREATE TABLE IF NOT EXISTS backups (
     checksum    TEXT,
     notes       TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at);
 
 CREATE TABLE IF NOT EXISTS ip_blocks (
     ip            TEXT PRIMARY KEY,
@@ -1033,7 +1069,6 @@ CREATE TABLE IF NOT EXISTS ip_blocks (
     offense_count INTEGER NOT NULL DEFAULT 1,
     auto_blocked  INTEGER NOT NULL DEFAULT 1
 );
-CREATE INDEX IF NOT EXISTS idx_ip_blocks_expiry ON ip_blocks(expires_at);
 
 CREATE TABLE IF NOT EXISTS app_secrets (
     name       TEXT PRIMARY KEY,
@@ -1080,7 +1115,6 @@ CREATE TABLE IF NOT EXISTS security_reports (
     token_last_used DATE,
     closed_at       DATETIME
 );
-CREATE INDEX IF NOT EXISTS idx_security_reports_status ON security_reports(status, created_at);
 
 CREATE TABLE IF NOT EXISTS security_thanks (
     tracking_id TEXT PRIMARY KEY,
@@ -1088,7 +1122,6 @@ CREATE TABLE IF NOT EXISTS security_thanks (
     severity    TEXT NOT NULL,
     disclosed_on DATE NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_security_thanks_disclosed_on ON security_thanks(disclosed_on DESC);
 
 CREATE TABLE IF NOT EXISTS owners (
     id           TEXT PRIMARY KEY,
@@ -1113,14 +1146,46 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     revoked_at     INTEGER,
     revoked_reason TEXT
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_primary ON api_tokens(owner_id) WHERE kind = 'primary' AND revoked_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
-CREATE INDEX IF NOT EXISTS idx_api_tokens_prefix ON api_tokens(token_prefix);
-CREATE INDEX IF NOT EXISTS idx_api_tokens_owner ON api_tokens(owner_id);
-CREATE INDEX IF NOT EXISTS idx_api_tokens_active ON api_tokens(revoked_at) WHERE revoked_at IS NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_name ON api_tokens(owner_id, name) WHERE name IS NOT NULL;
 `)
 	return err
+}
+
+func createSchemaIndexes(ctx context.Context, c queryExecutor) error {
+	statements := []string{
+		"CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start);",
+		"CREATE INDEX IF NOT EXISTS idx_rate_limit_events_key_time ON rate_limit_events(key, occurred_at);",
+		"CREATE INDEX IF NOT EXISTS idx_audit_timestamp ON audit_log(timestamp);",
+		"CREATE INDEX IF NOT EXISTS idx_audit_category ON audit_log(category);",
+		"CREATE INDEX IF NOT EXISTS idx_audit_actor_ip ON audit_log(actor_ip);",
+		"CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_log(target_type, target_id);",
+		"CREATE INDEX IF NOT EXISTS idx_scheduler_history_task ON scheduler_history(task_id);",
+		"CREATE INDEX IF NOT EXISTS idx_scheduler_history_started ON scheduler_history(started_at);",
+		"CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at);",
+		"CREATE INDEX IF NOT EXISTS idx_ip_blocks_expiry ON ip_blocks(expires_at);",
+		"CREATE INDEX IF NOT EXISTS idx_security_reports_status ON security_reports(status, created_at);",
+		"CREATE INDEX IF NOT EXISTS idx_security_thanks_disclosed_on ON security_thanks(disclosed_on DESC);",
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_primary ON api_tokens(owner_id) WHERE kind = 'primary' AND revoked_at IS NULL`,
+		"CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);",
+		"CREATE INDEX IF NOT EXISTS idx_api_tokens_prefix ON api_tokens(token_prefix);",
+		"CREATE INDEX IF NOT EXISTS idx_api_tokens_owner ON api_tokens(owner_id);",
+		"CREATE INDEX IF NOT EXISTS idx_api_tokens_active ON api_tokens(revoked_at) WHERE revoked_at IS NULL;",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_owner_name ON api_tokens(owner_id, name) WHERE name IS NOT NULL;",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_security_thanks_tracking_id ON security_thanks(tracking_id)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_app_secrets_name ON app_secrets(name) WHERE name IS NOT NULL",
+	}
+	publicID, err := columnExists(ctx, c, "api_tokens", "public_id")
+	if err != nil {
+		return err
+	}
+	if publicID {
+		statements = append(statements, "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id)")
+	}
+	for _, statement := range statements {
+		if _, err := c.ExecContext(ctx, statement); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureColumn(ctx context.Context, c queryExecutor, table, column, definition string) error {
@@ -1159,9 +1224,6 @@ func migrateOwnerTokenPublicIDs(ctx context.Context, c queryExecutor) (string, e
 	if idType != "INTEGER" {
 		return "id", nil
 	}
-	if err := ensureColumn(ctx, c, "api_tokens", "public_id", "TEXT"); err != nil {
-		return "", err
-	}
 	rows, err = c.QueryContext(ctx, "SELECT id FROM api_tokens WHERE public_id IS NULL OR public_id = '' ORDER BY id")
 	if err != nil {
 		return "", err
@@ -1186,9 +1248,6 @@ func migrateOwnerTokenPublicIDs(ctx context.Context, c queryExecutor) (string, e
 		if _, err := c.ExecContext(ctx, "UPDATE api_tokens SET public_id = ? WHERE id = ?", publicID, id); err != nil {
 			return "", err
 		}
-	}
-	if _, err := c.ExecContext(ctx, "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id)"); err != nil {
-		return "", err
 	}
 	return "public_id", nil
 }

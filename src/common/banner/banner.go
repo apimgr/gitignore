@@ -3,29 +3,41 @@ package banner
 import (
 	"fmt"
 	"net"
-	"net/url"
 	"os"
+	"os/user"
+	"runtime"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/apimgr/gitignore/src/common/i18n"
+	"github.com/apimgr/gitignore/src/common/logging"
 	"github.com/apimgr/gitignore/src/common/terminal"
+	"golang.org/x/term"
+	"golang.org/x/text/width"
 )
 
-// BannerConfig contains the public startup details.
+// BannerConfig contains the public startup details used by the shared banner.
 type BannerConfig struct {
-	AppName     string
-	Version     string
-	AppMode     string
-	Debug       bool
-	URLs        []string
-	ListenURL   string
-	TorURL      string
-	I2PURL      string
-	SMTPAddress string
-	SMTPPort    int
-	StartupTime time.Time
-	FirstRun    bool
-	Plain       bool
+	AppName      string
+	Version      string
+	AppMode      string
+	Debug        bool
+	URLs         []string
+	GlobalIP     string
+	Port         string
+	RunUser      string
+	RunGroup     string
+	TorURL       string
+	I2PURL       string
+	SMTPAddress  string
+	SMTPPort     int
+	AdminToken   string
+	StartupTime  time.Time
+	Lang         string
+	EmojiEnabled bool
+	ColorEnabled bool
+	Plain        bool
 }
 
 // Config preserves the original call shape for existing package users.
@@ -36,116 +48,54 @@ type Config struct {
 	URLs    []string
 }
 
-func hostPort(raw string) string {
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Host == "" {
-		return raw
-	}
-	return parsed.Host
+type line struct {
+	icon string
+	text string
 }
 
 // PrintStartup adapts the legacy config to the shared banner renderer.
 func PrintStartup(cfg Config) {
-	listenURL := ""
-	if len(cfg.URLs) > 0 {
-		listenURL = cfg.URLs[0]
-	}
-	PrintStartupBanner(BannerConfig{AppName: cfg.AppName, Version: cfg.Version, AppMode: cfg.Mode, URLs: cfg.URLs, ListenURL: listenURL})
+	PrintStartupBanner(BannerConfig{
+		AppName: cfg.AppName, Version: cfg.Version, AppMode: cfg.Mode,
+		URLs: cfg.URLs, EmojiEnabled: true,
+	})
 }
 
-// PrintStartupBanner selects a layout using the shared terminal breakpoints.
+// PrintStartupBanner writes one responsive startup banner using terminal width only.
 func PrintStartupBanner(cfg BannerConfig) {
-	renderStartupBanner(cfg, terminal.GetTerminalSize())
+	width, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || width < 1 {
+		width = 80
+	}
+	text := renderStartupBanner(cfg, width, term.IsTerminal(int(os.Stdout.Fd())), os.Getenv("NO_COLOR"), os.Getenv("TERM"))
+	logging.ConsoleMu.Lock()
+	defer logging.ConsoleMu.Unlock()
+	_, _ = os.Stdout.Write([]byte(text))
 }
 
-func renderStartupBanner(cfg BannerConfig, size terminal.TerminalSize) {
-	switch {
-	case size.Mode >= terminal.SizeModeStandard:
-		printStartupBannerFull(cfg, size)
-	case size.Mode >= terminal.SizeModeCompact:
-		printStartupBannerCompact(cfg)
-	case size.Mode >= terminal.SizeModeMinimal:
-		printStartupBannerMinimal(cfg)
-	default:
-		printStartupBannerMicro(cfg)
+func renderStartupBanner(cfg BannerConfig, columns int, tty bool, noColor, termName string) string {
+	if columns < 1 {
+		columns = 80
 	}
-}
+	mode := terminal.ModeForWidth(columns)
+	plain := cfg.Plain || !tty || noColor != "" || termName == "dumb" || !cfg.EmojiEnabled
+	color := cfg.ColorEnabled && tty && noColor == ""
 
-func printStartupBannerFull(cfg BannerConfig, size terminal.TerminalSize) {
-	name, mode := bannerValues(cfg)
-	if cfg.Plain || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
-		printStartupBannerPlain(cfg, name, mode)
-		return
+	if mode == terminal.SizeModeMicro {
+		return renderSmall(cfg, columns, color)
 	}
-	content := bannerContent(cfg, name, mode)
-	for _, line := range asciiArt(name) {
-		fmt.Println(line)
-	}
-	fmt.Println()
-	longest := 0
-	for _, line := range content {
-		if len(line) > longest {
-			longest = len(line)
+
+	lines := bannerLines(cfg)
+	if mode >= terminal.SizeModeStandard && !plain {
+		boxed := renderBox(lines, color)
+		if maxLineWidth(boxed) <= columns {
+			return boxed
 		}
 	}
-	if longest > size.Cols-4 {
-		for _, line := range content {
-			fmt.Println(line)
-		}
-		return
-	}
-	border := "+" + strings.Repeat("-", longest+2) + "+"
-	fmt.Println(border)
-	for _, line := range content {
-		fmt.Printf("| %-*s |\n", longest, line)
-	}
-	fmt.Println(border)
+	return renderLines(lines, mode >= terminal.SizeModeCompact && !plain, color)
 }
 
-func printStartupBannerCompact(cfg BannerConfig) {
-	name, mode := bannerValues(cfg)
-	if cfg.Plain || os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
-		printStartupBannerPlain(cfg, name, mode)
-		return
-	}
-	for _, line := range bannerContent(cfg, name, mode) {
-		fmt.Println(line)
-	}
-}
-
-func printStartupBannerMinimal(cfg BannerConfig) {
-	name, mode := bannerValues(cfg)
-	fmt.Printf("%s %s\n%s\n", name, cfg.Version, mode)
-	if cfg.ListenURL != "" {
-		fmt.Println(hostPort(cfg.ListenURL))
-	}
-	if cfg.FirstRun {
-		fmt.Println("[SETUP]")
-	}
-}
-
-func printStartupBannerMicro(cfg BannerConfig) {
-	name, _ := bannerValues(cfg)
-	port := ""
-	if cfg.ListenURL != "" {
-		if parsed, err := url.Parse(cfg.ListenURL); err == nil {
-			if _, p, splitErr := net.SplitHostPort(parsed.Host); splitErr == nil {
-				port = ":" + p
-			}
-		}
-	}
-	if cfg.FirstRun {
-		fmt.Printf("%s %s [SETUP]\n", name, port)
-		return
-	}
-	if port == "" {
-		fmt.Println(name)
-		return
-	}
-	fmt.Printf("%s %s\n", name, port)
-}
-
-func bannerValues(cfg BannerConfig) (string, string) {
+func bannerLines(cfg BannerConfig) []line {
 	name := strings.TrimSpace(cfg.AppName)
 	if name == "" {
 		name = "Server"
@@ -154,74 +104,179 @@ func bannerValues(cfg BannerConfig) (string, string) {
 	if mode == "" {
 		mode = "production"
 	}
-	return name, mode
+	if cfg.Debug && !strings.Contains(mode, "[debugging]") {
+		mode += " [debugging]"
+	}
+	lang := cfg.Lang
+	t := func(key string) string { return i18n.Translate(lang, key) }
+	userName, groupName := cfg.RunUser, cfg.RunGroup
+	if userName == "" {
+		userName, groupName = currentIdentity()
+	}
+	started := cfg.StartupTime
+	if started.IsZero() {
+		started = time.Now()
+	}
+
+	lines := []line{
+		{icon: "🚀", text: name + ": " + cfg.Version},
+		{icon: modeIcon(mode), text: t("cli.running_in_mode_label") + ": " + mode},
+		{icon: "👤", text: t("cli.banner_running_as_label") + ": " + strings.TrimSpace(userName+" "+groupName)},
+	}
+	if cfg.GlobalIP != "" && cfg.Port != "" {
+		lines = append(lines, line{icon: "📡", text: t("cli.banner_listening_label") + ": " + net.JoinHostPort(strings.Trim(cfg.GlobalIP, "[]"), cfg.Port)})
+	}
+	if cfg.TorURL != "" {
+		lines = append(lines, line{icon: "🧅", text: cfg.TorURL})
+	}
+	if cfg.I2PURL != "" {
+		lines = append(lines, line{icon: "🔗", text: cfg.I2PURL})
+	}
+	if cfg.SMTPAddress != "" && cfg.SMTPPort > 0 {
+		lines = append(lines, line{icon: "📧", text: t("cli.banner_smtp_label") + ": " + net.JoinHostPort(strings.Trim(cfg.SMTPAddress, "[]"), fmt.Sprint(cfg.SMTPPort))})
+	}
+	for _, rawURL := range cfg.URLs {
+		if strings.TrimSpace(rawURL) != "" {
+			lines = append(lines, line{icon: "🌐", text: rawURL})
+		}
+	}
+	if cfg.AdminToken != "" {
+		lines = append(lines, line{icon: "🔑", text: t("cli.banner_admin_token_label") + ": " + cfg.AdminToken + " (" + t("cli.banner_shown_once") + ")"})
+	}
+	lines = append(lines, line{icon: "✅", text: t("cli.banner_started_label") + " " + i18n.FormatTimeInZone(started, lang, started.Location())})
+	return lines
 }
 
-func modeIcon(mode string, debug bool) string {
-	if debug {
-		return "🐛"
+func renderSmall(cfg BannerConfig, columns int, color bool) string {
+	name := strings.TrimSpace(cfg.AppName)
+	if name == "" {
+		name = "Server"
 	}
-	if strings.Contains(strings.ToLower(mode), "development") || strings.EqualFold(mode, "dev") {
+	firstURL := ""
+	if len(cfg.URLs) > 0 {
+		firstURL = strings.TrimSpace(cfg.URLs[0])
+	}
+	lead := name
+	if firstURL != "" {
+		combined := name + " " + firstURL
+		if displayWidth(combined) <= columns {
+			lead = combined
+		} else {
+			lead += "\n" + firstURL
+		}
+	}
+	if color {
+		lead = colorize(lead, "36")
+	}
+	if cfg.AdminToken != "" {
+		lead += "\n" + cfg.AdminToken
+	}
+	return lead + "\n"
+}
+
+func renderLines(lines []line, icons, color bool) string {
+	var out strings.Builder
+	for _, item := range lines {
+		value := item.text
+		if icons {
+			value = item.icon + " " + value
+		}
+		if color {
+			value = colorize(value, lineColor(item.icon))
+		}
+		out.WriteString(value)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+func renderBox(lines []line, color bool) string {
+	content := make([]string, 0, len(lines))
+	longest := 0
+	for _, item := range lines {
+		value := item.icon + " " + item.text
+		content = append(content, value)
+		if width := displayWidth(value); width > longest {
+			longest = width
+		}
+	}
+	var out strings.Builder
+	out.WriteString("╭" + strings.Repeat("─", longest+4) + "╮\n")
+	for index, value := range content {
+		pad := longest - displayWidth(value)
+		if color {
+			value = colorize(value, lineColor(lines[index].icon))
+		}
+		out.WriteString("│  " + value + strings.Repeat(" ", pad+2) + "│\n")
+	}
+	out.WriteString("╰" + strings.Repeat("─", longest+4) + "╯\n")
+	return out.String()
+}
+
+func currentIdentity() (string, string) {
+	current, err := user.Current()
+	if err != nil {
+		if runtime.GOOS == "windows" {
+			return "unknown", ""
+		}
+		return fmt.Sprint(os.Getuid()), fmt.Sprint(os.Getgid())
+	}
+	if runtime.GOOS == "windows" {
+		return current.Username, ""
+	}
+	group, err := user.LookupGroupId(current.Gid)
+	if err != nil {
+		return current.Username, current.Gid
+	}
+	return current.Username, group.Name
+}
+
+func maxLineWidth(value string) int {
+	longest := 0
+	for _, line := range strings.Split(value, "\n") {
+		if lineWidth := displayWidth(line); lineWidth > longest {
+			longest = lineWidth
+		}
+	}
+	return longest
+}
+
+func modeIcon(mode string) string {
+	if strings.HasPrefix(mode, "development") || strings.HasPrefix(mode, "debug") {
 		return "🔧"
 	}
 	return "🔒"
 }
 
-func printStartupBannerPlain(cfg BannerConfig, name, mode string) {
-	fmt.Printf("%s v%s\nMode: %s\n", name, cfg.Version, mode)
-	if cfg.ListenURL != "" {
-		fmt.Printf("Listening: %s\n", cfg.ListenURL)
+func lineColor(icon string) string {
+	switch icon {
+	case "🔒", "🔧":
+		return "32"
+	case "🔑":
+		return "33"
+	case "✅":
+		return "32"
+	default:
+		return "36"
 	}
-	if cfg.TorURL != "" {
-		fmt.Printf("Tor: %s\n", cfg.TorURL)
-	}
-	if cfg.I2PURL != "" {
-		fmt.Printf("I2P: %s\n", cfg.I2PURL)
-	}
-	if cfg.SMTPAddress != "" {
-		fmt.Printf("SMTP: %s:%d\n", cfg.SMTPAddress, cfg.SMTPPort)
-	}
-	if !cfg.StartupTime.IsZero() {
-		fmt.Printf("Started: %s\n", cfg.StartupTime.Format("January 02, 2006 at 15:04:05 MST"))
-	}
-	if cfg.FirstRun {
-		fmt.Println("Setup: edit server.yml before or after starting the server")
-	}
-	fmt.Println()
 }
 
-func bannerContent(cfg BannerConfig, name, mode string) []string {
-	content := []string{"🚀 " + name + " · 📦 " + cfg.Version, modeIcon(mode, cfg.Debug) + " Running in mode: " + mode}
-	if cfg.TorURL != "" {
-		content = append(content, "🧅 Tor: "+cfg.TorURL)
-	}
-	if cfg.I2PURL != "" {
-		content = append(content, "🔗 I2P: "+cfg.I2PURL)
-	}
-	if cfg.SMTPAddress != "" {
-		content = append(content, fmt.Sprintf("📧 SMTP: %s:%d", cfg.SMTPAddress, cfg.SMTPPort))
-	}
-	if cfg.ListenURL != "" {
-		content = append(content, "📡 Listening on "+cfg.ListenURL)
-	}
-	if !cfg.StartupTime.IsZero() {
-		content = append(content, "✅ Server started on "+cfg.StartupTime.Format("January 02, 2006 at 15:04:05 MST"))
-	}
-	if cfg.FirstRun {
-		content = append(content, "⚠️ Setup required: edit server.yml before or after starting the server")
-	}
-	return content
+func colorize(value, code string) string {
+	return "\x1b[" + code + "m" + value + "\x1b[0m"
 }
 
-func asciiArt(name string) []string {
-	if strings.EqualFold(name, "gitignore") {
-		return []string{
-			"  ____ ___ _____ ___ ____ _   _  ___  ____  _____",
-			" / ___|_ _|_   _|_ _/ ___| | | |/ _ \\/ ___|| ____|",
-			"| |  _ | |  | |  | | |  _| |_| | | | \\___ \\|  _|",
-			"| |_| || |  | |  | | |_| |  _  | |_| |___) | |___",
-			" \\____|___| |_| |___\\____|_| |_|\\___/|____/|_____|",
+func displayWidth(value string) int {
+	columns := 0
+	for _, r := range value {
+		if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || unicode.Is(unicode.Cf, r) {
+			continue
+		}
+		kind := width.LookupRune(r).Kind()
+		if kind == width.EastAsianWide || kind == width.EastAsianFullwidth {
+			columns += 2
+		} else {
+			columns++
 		}
 	}
-	return []string{"  " + name}
+	return columns
 }

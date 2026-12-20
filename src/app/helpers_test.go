@@ -43,6 +43,28 @@ func TestResolveColor(t *testing.T) {
 	})
 }
 
+func TestResolveEmoji(t *testing.T) {
+	disabled := false
+	enabled := true
+	for _, test := range []struct {
+		value      string
+		configured *bool
+		want       bool
+	}{
+		{value: "", want: true},
+		{value: "", configured: &disabled, want: false},
+		{value: "", configured: &enabled, want: true},
+		{value: "true", configured: &disabled, want: true},
+		{value: "0", configured: &enabled, want: false},
+		{value: "false", want: false},
+		{value: "off", want: false},
+	} {
+		if got := resolveEmoji(test.value, test.configured); got != test.want {
+			t.Errorf("resolveEmoji(%q) = %t, want %t", test.value, got, test.want)
+		}
+	}
+}
+
 func TestEnsureRuntimeDir(t *testing.T) {
 	t.Run("empty path is a no-op", func(t *testing.T) {
 		if err := ensureRuntimeDir(""); err != nil {

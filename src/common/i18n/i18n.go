@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/text/feature/plural"
 	"golang.org/x/text/language"
@@ -177,6 +178,34 @@ func Translate(lang, key string) string {
 		return val
 	}
 	return key
+}
+
+// FormatTimeInZone formats a timestamp with the locale's layout and the
+// explicitly selected time zone. A nil zone uses UTC to avoid host defaults.
+func FormatTimeInZone(value time.Time, lang string, zone *time.Location) string {
+	if zone == nil {
+		zone = time.UTC
+	}
+	layout := Translate(lang, "format.datetime")
+	if layout == "format.datetime" || strings.TrimSpace(layout) == "" {
+		layout = "January 02, 2006 at 15:04:05 MST"
+	}
+	formatted := value.In(zone).Format(layout)
+	if am := Translate(lang, "format.am"); am != "format.am" && am != "" {
+		formatted = strings.ReplaceAll(formatted, "AM", am)
+	}
+	if pm := Translate(lang, "format.pm"); pm != "format.pm" && pm != "" {
+		formatted = strings.ReplaceAll(formatted, "PM", pm)
+	}
+	digits := Translate(lang, "format.digits")
+	if len([]rune(digits)) == 10 {
+		var replacer []string
+		for index, digit := range "0123456789" {
+			replacer = append(replacer, string(digit), string([]rune(digits)[index]))
+		}
+		formatted = strings.NewReplacer(replacer...).Replace(formatted)
+	}
+	return formatted
 }
 
 // TranslateFormat translates key and interpolates named {placeholders}. The

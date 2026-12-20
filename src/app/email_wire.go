@@ -56,10 +56,14 @@ func detectGlobalIPv4() string {
 		return ""
 	}
 	defer func() { _ = conn.Close() }()
-	if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok && ua.IP.To4() != nil && !ua.IP.IsLoopback() {
+	if ua, ok := conn.LocalAddr().(*net.UDPAddr); ok && usableGlobalIPv4(ua.IP) {
 		return ua.IP.String()
 	}
 	return ""
+}
+
+func usableGlobalIPv4(ip net.IP) bool {
+	return ip.To4() != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
 }
 
 // notifier is the process-wide operator email notifier. It is nil until

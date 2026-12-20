@@ -438,10 +438,13 @@ func TestHandleServiceWorker(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/sw.js?v="+s.assetStamp(), nil)
 	rec := httptest.NewRecorder()
 	s.handleServiceWorker(rec, req)
-	for _, expected := range []string{"gitignore-cache-", "NAV_TIMEOUT_MS = 8000", "SKIP_WAITING", "request.mode === 'navigate'", "url.pathname.startsWith('/api/')", "!response.redirected", "offlineResponse()", "isGeneratedStylesheet(url)", "fetch(request).then(response =>", "caches.match(request).then(cached => cached || new Response('', { status: 504"} {
+	for _, expected := range []string{"gitignore-cache-", "NAV_TIMEOUT_MS = 8000", "SKIP_WAITING", "request.mode === 'navigate'", "url.pathname.startsWith('/api/')", "!response.redirected", "offlineFallbackResponse(url)", "X-Offline-Cache", "X-Offline-Variant", "/__offline/", "fetchNavigation(request)", "gitignore-offline-strings", `meta http-equiv="refresh" content="10"`, "status:504"} {
 		if !strings.Contains(rec.Body.String(), expected) {
 			t.Errorf("service worker missing %q", expected)
 		}
+	}
+	if strings.Contains(rec.Body.String(), "/static/offline.html") || strings.Contains(rec.Body.String(), "ignoreSearch") {
+		t.Error("service worker must use synthesized offline pages and variant cache keys")
 	}
 	if strings.Contains(rec.Body.String(), "event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(PRECACHE_ASSETS)));\n  self.skipWaiting();") {
 		t.Error("service worker must wait for user approval before activation")

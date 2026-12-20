@@ -97,6 +97,8 @@ type applicationConsoleWriter struct{}
 func (applicationConsoleWriter) Write(line []byte) (int, error) {
 	message := strings.ToLower(string(line))
 	if strings.Contains(message, "warn") || strings.Contains(message, "error") || strings.Contains(message, "fatal") || strings.Contains(message, "failed") || strings.Contains(message, "failure") || strings.Contains(message, "shutdown") {
+		logging.ConsoleMu.Lock()
+		defer logging.ConsoleMu.Unlock()
 		return os.Stderr.Write(line)
 	}
 	return len(line), nil

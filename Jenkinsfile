@@ -13,7 +13,7 @@ pipeline {
         INTERNAL_NAME = 'gitignore'
         BINDIR = 'binaries'
         RELDIR = 'releases'
-        // Go cache bind-mounted from host: GO_CACHE (mod) and GO_BUILD (build cache)
+        // Go cache bind-mounted from the Jenkins agent: GO_CACHE (mod) and GO_BUILD (build cache)
 
         // =========================================================================
         // GIT PROVIDER CONFIGURATION

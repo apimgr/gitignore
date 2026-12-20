@@ -141,6 +141,9 @@ func TestMigrateOwnerTokenPublicIDsForLegacyIntegerSchema(t *testing.T) {
 	if _, err := legacy.Exec(`INSERT INTO api_tokens(id, owner_id, kind) VALUES (42, 'owner', 'primary')`); err != nil {
 		t.Fatal(err)
 	}
+	if err := ensureColumn(context.Background(), legacy, "api_tokens", "public_id", "TEXT"); err != nil {
+		t.Fatalf("add public_id column in phase 2: %v", err)
+	}
 	column, err := migrateOwnerTokenPublicIDs(context.Background(), legacy)
 	if err != nil || column != "public_id" {
 		t.Fatalf("legacy token ID migration = %q, %v", column, err)
@@ -156,6 +159,103 @@ func TestMigrateOwnerTokenPublicIDsForLegacyIntegerSchema(t *testing.T) {
 	column, err = migrateOwnerTokenPublicIDs(context.Background(), legacy)
 	if err != nil || column != "public_id" {
 		t.Fatalf("repeated legacy token ID migration = %q, %v", column, err)
+	}
+}
+
+func TestSchemaPhasesUpgradePreviousReleaseTwice(t *testing.T) {
+	legacy, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy-schema.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = legacy.Close() }()
+	ctx := context.Background()
+	for _, statement := range []string{
+		`CREATE TABLE owners (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL)`,
+		`CREATE TABLE api_tokens (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id TEXT NOT NULL, kind TEXT NOT NULL,
+			name TEXT, token_hash TEXT NOT NULL, token_prefix TEXT NOT NULL, token_enc TEXT NOT NULL,
+			created_at INTEGER NOT NULL, rotated_at INTEGER, expires_at INTEGER, last_used_at INTEGER,
+			revoked_at INTEGER, revoked_reason TEXT
+		)`,
+		`INSERT INTO api_tokens(id, owner_id, kind, token_hash, token_prefix, token_enc, created_at)
+			VALUES (41, 'owner-old', 'primary', 'hash-old', 'prefix', 'encrypted', 1)`,
+		`CREATE TABLE app_secrets (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE TABLE security_reports (
+			tracking_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, body_enc BLOB NOT NULL,
+			severity TEXT NOT NULL, component TEXT NOT NULL, status TEXT NOT NULL,
+			created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+	} {
+		if _, err := legacy.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("create previous-release shape: %v", err)
+		}
+	}
+
+	for run := 1; run <= 2; run++ {
+		if err := createSchema(ctx, legacy); err != nil {
+			t.Fatalf("run %d phase 1: %v", run, err)
+		}
+		if err := addSchemaColumns(ctx, legacy); err != nil {
+			t.Fatalf("run %d phase 2: %v", run, err)
+		}
+		if err := migrateSchemaData(ctx, legacy); err != nil {
+			t.Fatalf("run %d phase 3: %v", run, err)
+		}
+		if _, err := migrateOwnerTokenPublicIDs(ctx, legacy); err != nil {
+			t.Fatalf("run %d token data migration: %v", run, err)
+		}
+		if err := migrateCanonicalState(ctx, legacy); err != nil {
+			t.Fatalf("run %d canonical data migration: %v", run, err)
+		}
+		if err := createSchemaIndexes(ctx, legacy); err != nil {
+			t.Fatalf("run %d phase 4: %v", run, err)
+		}
+	}
+
+	for table, required := range map[string][]string{
+		"rate_limits":       {"key", "count", "window_start", "updated_at"},
+		"rate_limit_events": {"id", "key", "occurred_at"},
+		"audit_log":         {"id", "timestamp", "level", "category", "action", "actor_ip", "target_type", "target_id", "details", "success"},
+		"scheduler_tasks":   {"id", "name", "enabled", "schedule", "last_run", "next_run", "last_status", "last_error", "run_count", "fail_count"},
+		"scheduler_history": {"id", "task_id", "started_at", "finished_at", "status", "error", "duration_ms"},
+		"backups":           {"id", "filename", "filepath", "size_bytes", "type", "created_at", "checksum", "notes"},
+		"ip_blocks":         {"ip", "cidr", "type", "reason", "blocked_at", "expires_at", "offense_count", "auto_blocked"},
+		"app_secrets":       {"name", "value", "updated_at"},
+		"server_stats":      {"name", "value"},
+		"server_stat_hours": {"hour", "count"},
+		"pgp_key_metadata":  {"id", "fingerprint", "created_at", "expires_at", "last_rotated_at", "keyservers_published", "revoked"},
+		"security_reports":  {"tracking_id", "security_id", "token_hash", "body_enc", "body_alg", "contact_enc", "severity", "component", "status", "researcher_comment", "disclosure_date", "credit_pref", "credit_name", "cve_requested", "created_at", "updated_at", "token_last_used", "closed_at"},
+		"security_thanks":   {"tracking_id", "credit", "severity", "disclosed_on"},
+		"owners":            {"id", "created_at", "last_seen_at"},
+		"api_tokens":        {"id", "public_id", "owner_id", "kind", "scope", "name", "token_hash", "token_prefix", "token_last4", "token_enc", "created_at", "rotated_at", "expires_at", "last_used_at", "revoked_at", "revoked_reason"},
+	} {
+		for _, column := range required {
+			has, err := columnExists(ctx, legacy, table, column)
+			if err != nil || !has {
+				t.Fatalf("canonical column %s.%s missing after upgrade: %v", table, column, err)
+			}
+		}
+	}
+	var oldID int64
+	var publicID string
+	if err := legacy.QueryRowContext(ctx, "SELECT id, public_id FROM api_tokens").Scan(&oldID, &publicID); err != nil {
+		t.Fatal(err)
+	}
+	if oldID != 41 || len(publicID) != 36 {
+		t.Fatalf("legacy key changed or public ID missing: id=%d public_id=%q", oldID, publicID)
+	}
+	for _, index := range []string{
+		"idx_rate_limits_window", "idx_rate_limit_events_key_time", "idx_audit_timestamp", "idx_audit_category",
+		"idx_audit_actor_ip", "idx_audit_target", "idx_scheduler_history_task", "idx_scheduler_history_started",
+		"idx_backups_created", "idx_ip_blocks_expiry", "idx_security_reports_status", "idx_security_thanks_disclosed_on",
+		"idx_api_tokens_primary", "idx_api_tokens_hash", "idx_api_tokens_prefix", "idx_api_tokens_owner",
+		"idx_api_tokens_active", "idx_api_tokens_owner_name", "idx_security_thanks_tracking_id",
+		"idx_app_secrets_name", "idx_api_tokens_public_id",
+	} {
+		var count int
+		if err := legacy.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", index).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("canonical index %s count=%d err=%v", index, count, err)
+		}
 	}
 }
 

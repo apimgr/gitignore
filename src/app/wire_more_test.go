@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,6 +94,23 @@ func TestDetectGatewayIPAndGlobalIPv4DoNotPanic(t *testing.T) {
 	// Host/network-dependent; only assert these never panic and return a string.
 	_ = detectGatewayIP()
 	_ = detectGlobalIPv4()
+}
+
+func TestUsableGlobalIPv4RejectsNonPublicAddresses(t *testing.T) {
+	for _, test := range []struct {
+		address string
+		want    bool
+	}{
+		{address: "8.8.8.8", want: true},
+		{address: "192.168.1.10"},
+		{address: "127.0.0.1"},
+		{address: "169.254.1.10"},
+		{address: "::1"},
+	} {
+		if got := usableGlobalIPv4(net.ParseIP(test.address)); got != test.want {
+			t.Errorf("usableGlobalIPv4(%q) = %t, want %t", test.address, got, test.want)
+		}
+	}
 }
 
 // update_wire.go pure helpers.

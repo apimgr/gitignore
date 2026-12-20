@@ -51,10 +51,16 @@ type ServerConfig struct {
 	Web     WebConfig      `yaml:"web"`
 	Data    DataConfig     `yaml:"data"`
 	CLI     CLIConfig      `yaml:"cli"`
+	Output  OutputConfig   `yaml:"output"`
 	Runtime RuntimeOptions `yaml:"-"`
 	Build   BuildMetadata  `yaml:"-"`
 	// LegacySecrets stages imported database values without serializing them.
 	LegacySecrets map[string]string `yaml:"-"`
+}
+
+// OutputConfig contains process-level terminal output preferences.
+type OutputConfig struct {
+	Emoji *bool `yaml:"emoji,omitempty"`
 }
 
 // RuntimeOptions contains command-line settings that do not belong in YAML.

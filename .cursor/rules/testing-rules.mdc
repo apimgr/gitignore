@@ -9,7 +9,7 @@ alwaysApply: false
 
 ## CRITICAL — NEVER DO
 
-- Never use the source checkout for runtime/test data, run host-affecting tests on the host, or claim verification without actual output.
+- Never use the source checkout for runtime/test data, run tests that alter system state directly on the local platform, or claim verification without actual output.
 
 ## CRITICAL — ALWAYS DO
 

@@ -68,10 +68,10 @@ PLATFORMS ?= linux/amd64,linux/arm64,darwin/amd64,darwin/arm64,windows/amd64,win
 REGISTRY ?= ghcr.io/$(PROJECT_ORG)/$(PROJECT_NAME)
 
 # Resource limits for build containers
-DOCKER_MEM  ?= 4g
+DOCKER_MEM  ?= 8g
 DOCKER_CPUS ?= 2
 
-# CPU weight under contention (Docker's default is 1024): a build never starves the host's other work
+# CPU weight under contention (Docker's default is 1024): a build never starves other work on the local platform
 DOCKER_CPU_SHARES ?= 256
 
 # Hard ceiling in seconds for ONE container run, so a hung step can never hold a container for hours (raise it for a very long cross-compile)
@@ -171,7 +171,7 @@ release:
 	@echo "Release build complete: $(RELDIR)/"
 
 # =============================================================================
-# DOCKER - Build the host-platform container image locally (no push: CI/CD publishes; set REGISTRY env var for the tag)
+# DOCKER - Build the container image for the local platform (no push: CI/CD publishes; set REGISTRY env var for the tag)
 # =============================================================================
 # Uses multi-stage Dockerfile - Go compilation happens inside Docker
 # No pre-built binaries needed
@@ -185,7 +185,7 @@ docker:
 	@docker buildx create --name multiarch-builder --use 2>/dev/null || \
 		docker buildx use multiarch-builder
 
-	# Build the host platform and load it into the local image store (no push and no multi-arch: both are CI/CD's responsibility)
+	# Build the local platform and load it into the local image store (no push and no multi-arch: both are CI/CD's responsibility)
 	@docker buildx build \
 		-f docker/Dockerfile \
 		--load \
@@ -253,6 +253,6 @@ help:
 	@echo "  build    Debug binaries for all platforms to $(BINDIR)/"
 	@echo "  test     Lint, vulnerability scan, unit tests, then the binary checks (start, --help, --version, CLI)"
 	@echo "  release  Production binaries for all platforms, source archive and checksums to $(RELDIR)/"
-	@echo "  docker   Container image for the host platform (no push)"
+	@echo "  docker   Container image for the local platform (no push)"
 	@echo "  clean    Remove $(BINDIR)/ and $(RELDIR)/"
 	@echo "  help     This list"

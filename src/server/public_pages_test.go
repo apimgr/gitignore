@@ -124,8 +124,8 @@ func TestAnnouncementPageAndNoJSDismissal(t *testing.T) {
 	if skip < 0 || announcement < 0 || skip > announcement {
 		t.Fatal("announcement rendered before the skip links")
 	}
-	if consent := strings.Index(body, `id="cookie-consent"`); consent < 0 || consent > announcement {
-		t.Fatal("cookie consent banner did not precede site announcements")
+	if consent := strings.Index(body, `id="cookie-consent"`); consent < announcement {
+		t.Fatal("cookie consent banner must follow in-flow site announcements in the bottom dock")
 	}
 	preferences := httptest.NewRecorder()
 	s.router.ServeHTTP(preferences, httptest.NewRequest(http.MethodGet, "/server/preferences", nil))

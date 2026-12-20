@@ -989,11 +989,7 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 		if fqdn == "" {
 			log.Printf("WARN startup FQDN could not be resolved; omitting public URL from banner")
 		}
-		urls := startupURLs(fqdn, serverPort, cfg.Server.BaseURL, cfg.Server.APIVersion, cfg.Server.SSL.Enabled)
-		listenURL := ""
-		if len(urls) > 0 {
-			listenURL = urls[0]
-		}
+		urls := startupURLs(fqdn, serverPort, cfg.Server.SSL.Enabled)
 		now := time.Now()
 		location, err := time.LoadLocation(startupTimezone())
 		if err != nil {
@@ -1002,11 +998,15 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 		if location != nil {
 			now = now.In(location)
 		}
+		adminToken := ""
+		if firstRun {
+			adminToken = cfg.Server.Token
+		}
 		banner.PrintStartupBanner(banner.BannerConfig{
 			AppName: projectName, Version: Version, AppMode: mode.Get().String(), Debug: devMode,
-			URLs: urls, ListenURL: listenURL, StartupTime: now, FirstRun: firstRun,
-			TorURL: overlayURL(onionAddress), I2PURL: overlayURL(i2pAddress), Plain: !colorEnabled,
-			SMTPAddress: cfg.Server.Notifications.Email.SMTP.Host, SMTPPort: cfg.Server.Notifications.Email.SMTP.Port,
+			URLs: urls, GlobalIP: detectGlobalIPv4(), Port: serverPort, StartupTime: now, AdminToken: adminToken,
+			TorURL: overlayURL(onionAddress), I2PURL: overlayURL(i2pAddress),
+			EmojiEnabled: resolveEmoji(os.Getenv("GITIGNORE_OUTPUT_EMOJI"), cfg.Output.Emoji), ColorEnabled: colorEnabled, Lang: outputLanguage,
 		})
 	}
 
@@ -1392,6 +1392,21 @@ func resolveColor(flagValue string) bool {
 	}
 }
 
+func resolveEmoji(value string, configured *bool) bool {
+	defaultValue := true
+	if configured != nil {
+		defaultValue = *configured
+	}
+	if strings.TrimSpace(value) == "" {
+		return defaultValue
+	}
+	resolved, err := config.ParseBool(value, defaultValue)
+	if err != nil {
+		return defaultValue
+	}
+	return resolved
+}
+
 // ensureRuntimeDir creates a runtime directory with privilege-appropriate
 // permissions (AI.md PART 8 "Directory Validation Rules"): 0755 for root, 0700
 // for an unprivileged user. Empty paths (e.g. a Windows PID dir) are a no-op.
@@ -1567,28 +1582,20 @@ func resolveMode(s string) string {
 	return ""
 }
 
-func startupURLs(fqdn, portPair, baseURL, apiVersion string, tlsEnabled bool) []string {
+func startupURLs(fqdn, portPair string, tlsEnabled bool) []string {
 	fqdn = strings.TrimSpace(fqdn)
 	if fqdn == "" {
 		return nil
 	}
 	ports := strings.Split(portPair, ",")
-	base := "/" + strings.Trim(strings.TrimSpace(baseURL), "/")
-	if base == "/" {
-		base = ""
-	}
-	version := strings.Trim(strings.TrimSpace(apiVersion), "/")
-	if version == "" {
-		version = "v1"
-	}
-	urls := make([]string, 0, len(ports)*2)
-	for index, value := range ports {
+	urls := make([]string, 0, len(ports))
+	for _, value := range ports {
 		port := strings.TrimSpace(value)
 		if port == "" {
 			continue
 		}
 		scheme := "http"
-		if index == 1 || port == "443" || tlsEnabled && len(ports) == 1 {
+		if port == "443" || tlsEnabled && len(ports) == 1 {
 			scheme = "https"
 		}
 		host := fqdn
@@ -1603,7 +1610,7 @@ func startupURLs(fqdn, portPair, baseURL, apiVersion string, tlsEnabled bool) []
 		if displayPort != "" {
 			origin += ":" + displayPort
 		}
-		urls = append(urls, origin+base, origin+base+"/api/"+version+"/server/swagger")
+		urls = append(urls, origin)
 	}
 	return urls
 }

@@ -286,6 +286,7 @@ func (s *Server) openAPISpec(r *http.Request) map[string]interface{} {
 		api + "/server/security/thanks":                   get(text("swagger.openapi.operation.security_acknowledgments"), nil),
 		api + "/server/dpo":                               get(text("swagger.openapi.operation.dpo_contact"), nil),
 		api + "/server/about":                             get(text("swagger.openapi.operation.about"), nil),
+		api + "/homepage":                                 get(text("swagger.openapi.operation.homepage"), nil),
 		api + "/server/privacy":                           get(text("swagger.openapi.operation.privacy"), nil),
 		api + "/server/help":                              get(text("swagger.openapi.operation.help"), nil),
 		api + "/server/help/mcp":                          get(text("swagger.openapi.operation.mcp_help"), nil),

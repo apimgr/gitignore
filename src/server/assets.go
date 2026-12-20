@@ -114,6 +114,7 @@ type PageData struct {
 	DocumentTitle               string
 	ResourceLabelPlural         string
 	Description                 string
+	BuildStamp                  string
 	Branding                    BrandingPageData
 	SEO                         SEOPageData
 	Version                     string
@@ -154,6 +155,8 @@ type PageData struct {
 	Announcements               []AnnouncementView
 	SuppressAnnouncementDismiss bool
 	PrivateCache                bool
+	OfflineCachePublic          bool
+	OfflineVariant              string
 }
 
 type BrandingPageData struct {
@@ -306,6 +309,9 @@ func (s *Server) renderPageStatus(w http.ResponseWriter, r *http.Request, page s
 	if data.Version == "" {
 		data.Version = s.config.Version
 	}
+	if data.BuildStamp == "" {
+		data.BuildStamp = s.assetStamp()
+	}
 	if data.BuildDate == "" {
 		data.BuildDate = s.config.BuildDate
 	}
@@ -415,6 +421,7 @@ func (s *Server) renderPageStatus(w http.ResponseWriter, r *http.Request, page s
 	data.CSRFToken = ensureCSRFTokenWithSecure(w, r, preferenceCookieSecure(s, r))
 	data.Consent = s.consentView(r, data.CSRFToken)
 	data.Announcements = s.activeAnnouncements(r)
+	data.OfflineVariant = s.offlineCacheVariant(r, data, status)
 	if s.trackingAllowed(r) {
 		provider := trackingProviderFor(s.currentConfig().Server.Tracking)
 		data.TrackingMarkup = provider.tags
@@ -445,6 +452,11 @@ func (s *Server) renderPageStatus(w http.ResponseWriter, r *http.Request, page s
 		setCacheHeaders(w, "authenticated")
 	} else {
 		setCacheHeaders(w, "html")
+	}
+	if data.OfflineVariant != "" {
+		w.Header().Set("Vary", "Cookie, Accept-Language")
+		w.Header().Set("X-Offline-Cache", "public")
+		w.Header().Set("X-Offline-Variant", data.OfflineVariant)
 	}
 	if strings.HasPrefix(r.URL.Path, "/server/security/report/") {
 		w.Header().Set("Cache-Control", "private, no-store")

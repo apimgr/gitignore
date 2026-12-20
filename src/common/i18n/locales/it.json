@@ -6,6 +6,14 @@
     "direction": "ltr",
     "version": "1.0.0"
   },
+  "format": {
+    "date": "02/01/2006",
+    "time": "15:04",
+    "datetime": "02/01/2006 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789"
+  },
   "common": {
     "select_language": "Seleziona la lingua",
     "save": "Salva",
@@ -446,6 +454,7 @@
     "installed": "App installata",
     "offline_message": "Connessione Internet assente. Vengono mostrati i contenuti salvati nella cache.",
     "recovery": {
+      "reconnecting": "Riconnessione al server…",
       "title": "Impossibile ripristinare la pagina",
       "message": "Verifica la connessione e ricarica la pagina."
     }
@@ -775,6 +784,7 @@
         "mcp_call": "Chiama l'endpoint HTTP streaming MCP",
         "mcp_help": "Configurazione MCP e metadati dello strumento",
         "openapi_document": "Documento OpenAPI",
+        "homepage": "Ottieni i dati localizzati della pagina iniziale",
         "owner_token_create": "Creare un token proprietario collegato",
         "owner_tokens_list": "Elenca i token proprietario; i valori dei token sono sempre mascherati",
         "preferences_export": "Esporta le preferenze degli ospiti",
@@ -984,6 +994,12 @@
     "requires_privileges": "{action} richiede privilegi elevati.",
     "escalate_prompt": "Elevare i privilegi? [Y/n]: ",
     "running_in_mode_label": "Modalità",
+    "banner_running_as_label": "in esecuzione come",
+    "banner_listening_label": "in ascolto su",
+    "banner_smtp_label": "smtp",
+    "banner_admin_token_label": "token amministratore",
+    "banner_shown_once": "mostrato una volta",
+    "banner_started_label": "avviato il",
     "update_branch_usage": "Imposta il canale di aggiornamento: stable, beta o devel (alias: daily, rolling, dev, development)",
     "invalid_update_branch": "Canale di aggiornamento non valido. Canali ammessi: stable, beta, devel.",
     "server_help": "{binary} {version}\n\nUsage: {binary} [options]\n\nInformazioni:\n  -h, --help                     Show help\n  -v, --version                  Show version\n  --status                       Show server status and health (exit 0 = healthy)\n\nIntegrazione della shell:\n  --shell completions [SHELL]    Print shell completions\n  --shell init [SHELL]           Print shell init command\n  --shell help                   Show shell help\n\nConfigurazione del server:\n  --mode {production|development|debug} Application mode (default: production)\n  --config DIR                   Config directory\n  --data DIR                     Data directory\n  --cache DIR                    Cache directory\n  --log DIR                      Log directory\n  --backup DIR                   Backup directory\n  --pid FILE                     PID file path\n  --address ADDR                 Listen address (default: [::])\n  --port PORT                    Listen port (default: random 64xxx, 80 in container)\n  --baseurl PATH                 URL path prefix (default: /)\n  --i2p                          Enable the I2P eepsite\n  --daemon                       Run as daemon (detach from terminal)\n  --debug                        Enable debug mode\n  --color {auto|yes|no}          Color output (default: auto)\n  --lang CODE                    Language for output (default: auto)\n\nComandi di servizio:\n  --service start       Start the service\n  --service stop        Stop the service\n  --service restart     Restart the service\n  --service reload      Reload configuration\n  --service status      Show service status\n  --service --install   Install as system service\n  --service --uninstall Remove system service\n\nComandi di manutenzione:\n  --maintenance backup [file]   Backup configuration and data\n  --maintenance backup test [FILE] Verify the archived PGP keypair without restoring\n  --maintenance restore [file]  Restore from backup\n  --maintenance update          Check for and install updates\n  --maintenance pgp <action>    Manage the project security keypair\n  --maintenance security list|show|update  Manage disclosure report metadata (root)\n  --maintenance secret rotate installation_secret|encryption_key  Ruota un segreto del progetto (richiede token e conferma)\n\nComandi di aggiornamento:\n  --update check                Check for updates\n  --update yes                  Install latest update\n  --update branch BRANCH        {update_branch_usage}\n\nComandi dello scheduler:\n  scheduler list                List all scheduled tasks and status\n  scheduler show <id>           Show task details\n  scheduler run <id>            Run a task immediately\n  scheduler enable <id>         Enable a task\n  scheduler disable <id>        Disable a task\n  scheduler history <id>        Show a task's last recorded run\n\nComandi e-mail:\n  email test [recipient]        Send a test email to verify SMTP\n  email status                  Show SMTP configuration and reachability\n  email validate                Validate all email templates\n\nEnvironment Variables (runtime):\n  PORT           Server port\n  LISTEN         Listen address\n  MODE           Application mode\n  DOMAIN         FQDN override\n  SMTP_HOST      SMTP server host (overrides config)\n  SMTP_PORT      SMTP server port (default 587)\n  SMTP_USERNAME  SMTP auth username\n  SMTP_PASSWORD  SMTP auth password\n  SMTP_TLS       TLS mode: auto, starttls, tls, none\n  SMTP_FROM_NAME Envelope From display name\n  SMTP_FROM_EMAIL Envelope From address\n\nEnvironment Variables (init-only, first run):\n  CONFIG_DIR    Configuration directory\n  DATA_DIR      Data directory\n  DATABASE_DIR Database directory (default: {data}/db)\n  CACHE_DIR     Cache directory\n  LOG_DIR      Log directory\n  BACKUP_DIR   Backup directory\n\nConfiguration:\n  Root:    /etc/apimgr/gitignore/server.yml\n  User:    ~/.config/apimgr/gitignore/server.yml\n  Docker:  /config/server.yml",
@@ -1656,6 +1672,25 @@
       "query_values_scalar": "I valori della query devono essere scalari.",
       "unknown_tool_argument": "Argomento strumento sconosciuto."
     }
+  },
+  "homepage": {
+    "title": "Esplora i modelli .gitignore",
+    "description": "Benvenuto su {project_name}. Sfoglia, cerca e combina modelli .gitignore oppure usa l’API."
+  },
+  "update": {
+    "available": "È disponibile un aggiornamento.",
+    "now": "Aggiorna ora",
+    "later": "Più tardi",
+    "reload": "Salva o annulla le modifiche per ricaricare."
+  },
+  "offline": {
+    "title": "Offline",
+    "heading": "Sei offline",
+    "message": "Impossibile caricare questa pagina e non è disponibile alcuna copia nella cache. Controlla la connessione e riprova.",
+    "unavailable_title": "Non disponibile",
+    "unavailable_heading": "Impossibile caricare questa pagina",
+    "unavailable_message": "Il sito non ha risposto. Potrebbe essere in riavvio; questa pagina riproverà automaticamente.",
+    "reload": "Ricarica"
   },
   "web": {
     "about": {

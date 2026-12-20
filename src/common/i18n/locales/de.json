@@ -6,6 +6,14 @@
     "direction": "ltr",
     "version": "1.0.0"
   },
+  "format": {
+    "date": "02.01.2006",
+    "time": "15:04",
+    "datetime": "02.01.2006 15:04:05 MST",
+    "am": "AM",
+    "pm": "PM",
+    "digits": "0123456789"
+  },
   "common": {
     "select_language": "Sprache auswählen",
     "save": "Speichern",
@@ -446,6 +454,7 @@
     "installed": "App installiert",
     "offline_message": "Keine Internetverbindung. Zwischengespeicherte Inhalte werden angezeigt.",
     "recovery": {
+      "reconnecting": "Verbindung zum Server wird wiederhergestellt…",
       "title": "Die Seite konnte nicht wiederhergestellt werden",
       "message": "Prüfen Sie Ihre Verbindung und laden Sie die Seite erneut."
     }
@@ -801,6 +810,7 @@
         "mcp_call": "MCP-Streamable-HTTP-Endpunkt aufrufen",
         "mcp_help": "MCP-Einrichtung und Tool-Metadaten",
         "openapi_document": "OpenAPI-Dokument",
+        "homepage": "Lokalisierte Startseitendaten abrufen",
         "owner_token_create": "Verknüpften Inhabertoken erstellen",
         "owner_tokens_list": "Inhabertoken auflisten; Tokenwerte werden immer maskiert",
         "preferences_export": "Gasteinstellungen exportieren",
@@ -992,6 +1002,12 @@
     "requires_privileges": "{action} erfordert erhöhte Berechtigungen.",
     "escalate_prompt": "Erhöhen? [J/n]: ",
     "running_in_mode_label": "Modus",
+    "banner_running_as_label": "ausgeführt als",
+    "banner_listening_label": "lauscht auf",
+    "banner_smtp_label": "smtp",
+    "banner_admin_token_label": "Admin-Token",
+    "banner_shown_once": "einmal angezeigt",
+    "banner_started_label": "gestartet am",
     "update_branch_usage": "Update-Kanal festlegen: stable, beta oder devel (Aliase: daily, rolling, dev, development)",
     "invalid_update_branch": "Ungültiger Update-Kanal. Gültige Kanäle: stable, beta, devel.",
     "client": {
@@ -1641,6 +1657,25 @@
     "search_results": "{count} Suchergebnisse gefunden",
     "breadcrumb": "Brotkrumennavigation",
     "footer_navigation": "Fußnavigation"
+  },
+  "homepage": {
+    "title": ".gitignore-Vorlagen durchsuchen",
+    "description": "Willkommen bei {project_name}. Durchsuchen, suchen und kombinieren Sie .gitignore-Vorlagen oder verwenden Sie die API."
+  },
+  "update": {
+    "available": "Ein Update ist verfügbar.",
+    "now": "Jetzt aktualisieren",
+    "later": "Später",
+    "reload": "Speichern oder verwerfen Sie Ihre Änderungen, um neu zu laden."
+  },
+  "offline": {
+    "title": "Offline",
+    "heading": "Sie sind offline",
+    "message": "Diese Seite konnte nicht geladen werden und es ist keine Kopie im Cache verfügbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+    "unavailable_title": "Nicht verfügbar",
+    "unavailable_heading": "Diese Seite konnte nicht geladen werden",
+    "unavailable_message": "Die Website hat nicht geantwortet. Möglicherweise wird sie neu gestartet; diese Seite versucht es automatisch erneut.",
+    "reload": "Neu laden"
   },
   "web": {
     "about": {

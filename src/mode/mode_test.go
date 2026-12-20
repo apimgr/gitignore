@@ -255,6 +255,18 @@ func TestInitDebugFromEnv(t *testing.T) {
 		}
 	})
 
+	t.Run("empty env leaves debug mode default enabled", func(t *testing.T) {
+		resetState(t)
+		if err := Set("debug"); err != nil {
+			t.Fatalf("Set(debug): %v", err)
+		}
+		t.Setenv("DEBUG", "")
+		InitDebug()
+		if !IsDebugEnabled() {
+			t.Error("InitDebug() with empty DEBUG should preserve debug mode default")
+		}
+	})
+
 	t.Run("DEBUG=true enables debug", func(t *testing.T) {
 		resetState(t)
 		t.Setenv("DEBUG", "true")

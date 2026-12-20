@@ -620,6 +620,13 @@ func (s *Server) setupMiddleware() {
 
 // setupRoutes configures all routes
 func (s *Server) setupRoutes() {
+	s.router.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Build", s.assetStamp())
+			next.ServeHTTP(w, r)
+		})
+	})
+
 	// Themed error handlers for unmatched routes and methods (AI.md PART 16)
 	s.router.NotFound(s.handleNotFound)
 	s.router.MethodNotAllowed(s.handleMethodNotAllowed)
@@ -805,6 +812,7 @@ func (s *Server) setupRoutes() {
 		r.Get("/server/preferences/sync", s.handleAPIPreferencesSync)
 		r.Get("/server/preferences/sync/import", s.handleAPIPreferencesSyncImport)
 		r.Get("/server/about", s.handleAPIAbout)
+		r.Get("/homepage", s.handleAPIHomepage)
 		r.Get("/server/privacy", s.handleAPIPrivacy)
 		r.Get("/server/help", s.handleAPIHelp)
 		r.Get("/server/terms", s.handleAPITerms)

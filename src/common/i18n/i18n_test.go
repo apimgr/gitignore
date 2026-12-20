@@ -8,9 +8,26 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 var interpolationPattern = regexp.MustCompile(`\{[a-zA-Z0-9_]+\}`)
+
+func TestFormatTimeInZoneUsesLocaleLayoutAndDigits(t *testing.T) {
+	value := time.Date(2024, time.December, 4, 13, 5, 13, 0, time.UTC)
+	for _, test := range []struct {
+		lang string
+		want string
+	}{
+		{lang: "en", want: "December 04, 2024 at 13:05:13 UTC"},
+		{lang: "de", want: "04.12.2024 13:05:13 UTC"},
+		{lang: "ar", want: "٠٤/١٢/٢٠٢٤ ١:٠٥:١٣ م UTC"},
+	} {
+		if got := FormatTimeInZone(value, test.lang, time.UTC); got != test.want {
+			t.Errorf("FormatTimeInZone(%q) = %q, want %q", test.lang, got, test.want)
+		}
+	}
+}
 
 // TestKeyConsistency checks key parity, non-empty values, and interpolation
 // parity for every embedded locale.

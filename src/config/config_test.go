@@ -51,6 +51,30 @@ func TestParseBool(t *testing.T) {
 	}
 }
 
+func TestOutputEmojiConfiguration(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		data string
+		want *bool
+	}{
+		{name: "unset", want: nil},
+		{name: "enabled", data: "output:\n  emoji: true\n", want: boolPointer(true)},
+		{name: "disabled", data: "output:\n  emoji: false\n", want: boolPointer(false)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := DefaultConfig()
+			if test.data != "" {
+				if err := yaml.Unmarshal([]byte(test.data), cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := cfg.Output.Emoji; (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
+				t.Fatalf("output.emoji = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestMaintenanceRetryIntervalAcceptsDurationAndLegacySeconds(t *testing.T) {
 	for _, tc := range []struct {
 		value string

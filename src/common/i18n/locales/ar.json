@@ -6,6 +6,14 @@
     "direction": "rtl",
     "version": "1.0.0"
   },
+  "format": {
+    "date": "02/01/2006",
+    "time": "3:04 PM",
+    "datetime": "02/01/2006 3:04:05 PM MST",
+    "am": "ص",
+    "pm": "م",
+    "digits": "٠١٢٣٤٥٦٧٨٩"
+  },
   "common": {
     "select_language": "اختر اللغة",
     "save": "حفظ",
@@ -446,6 +454,7 @@
     "installed": "تم تثبيت التطبيق",
     "offline_message": "لا يوجد اتصال بالإنترنت. يتم عرض المحتوى المخزّن مؤقتًا.",
     "recovery": {
+      "reconnecting": "جارٍ إعادة الاتصال بالخادم…",
       "title": "تعذّر استعادة الصفحة",
       "message": "تحقق من اتصالك ثم أعد تحميل الصفحة."
     }
@@ -858,6 +867,7 @@
         "mcp_call": "استدعاء نقطة MCP عبر HTTP القابل للبث",
         "mcp_help": "إعداد MCP وبيانات الأدوات",
         "openapi_document": "مستند OpenAPI",
+        "homepage": "الحصول على بيانات الصفحة الرئيسية المترجمة",
         "owner_token_create": "إنشاء رمز مالك مرتبط",
         "owner_tokens_list": "عرض رموز المالك؛ تُحجب قيم الرموز دائمًا",
         "preferences_export": "تصدير تفضيلات الضيف",
@@ -1049,6 +1059,12 @@
     "requires_privileges": "‏{action} يتطلب صلاحيات مرتفعة.",
     "escalate_prompt": "تصعيد؟ ‏[Y/n]: ",
     "running_in_mode_label": "الوضع",
+    "banner_running_as_label": "يعمل باسم",
+    "banner_listening_label": "يستمع على",
+    "banner_smtp_label": "smtp",
+    "banner_admin_token_label": "رمز المسؤول",
+    "banner_shown_once": "يُعرض مرة واحدة",
+    "banner_started_label": "بدأ في",
     "update_branch_usage": "تعيين قناة التحديث: stable أو beta أو devel (الأسماء البديلة: daily وrolling وdev وdevelopment)",
     "invalid_update_branch": "قناة التحديث غير صالحة. القنوات الصالحة: stable وbeta وdevel.",
     "client": {
@@ -1698,6 +1714,25 @@
     "search_results": "تم العثور على {count} نتيجة بحث",
     "breadcrumb": "مسار التنقل",
     "footer_navigation": "تنقل التذييل"
+  },
+  "homepage": {
+    "title": "تصفح قوالب .gitignore",
+    "description": "مرحبًا بك في {project_name}. تصفّح قوالب .gitignore وابحث فيها واجمعها، أو استخدم API."
+  },
+  "update": {
+    "available": "يتوفر تحديث.",
+    "now": "حدّث الآن",
+    "later": "لاحقًا",
+    "reload": "احفظ التغييرات أو تجاهلها لإعادة التحميل."
+  },
+  "offline": {
+    "title": "غير متصل",
+    "heading": "أنت غير متصل بالإنترنت",
+    "message": "تعذّر تحميل هذه الصفحة ولا توجد نسخة محفوظة في ذاكرة التخزين المؤقت. تحقّق من اتصالك وحاول مرة أخرى.",
+    "unavailable_title": "غير متاح",
+    "unavailable_heading": "تعذّر تحميل هذه الصفحة",
+    "unavailable_message": "لم يستجب الموقع. قد يكون قيد إعادة التشغيل؛ ستعيد هذه الصفحة المحاولة تلقائيًا.",
+    "reload": "إعادة التحميل"
   },
   "web": {
     "about": {

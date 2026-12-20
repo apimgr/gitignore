@@ -3,6 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if .DocumentTitle}}{{.DocumentTitle}}{{else}}{{.Branding.Title}}{{if .Branding.Tagline}}{{.Branding.TitleSuffix}}{{.Branding.Tagline}}{{end}}{{end}}</title>
 <meta name="description" content="{{.Description}}">
+{{if .OfflineVariant}}<meta name="offline-variant" content="{{.OfflineVariant}}">{{end}}
 {{if .SEO.Keywords}}<meta name="keywords" content="{{.SEO.Keywords}}">{{end}}
 {{if .SEO.Author}}<meta name="author" content="{{.SEO.Author}}">{{end}}
 <meta name="robots" content="{{.SEO.Robots}}">

@@ -29,12 +29,13 @@ var bootRecoveryTimer = window.setTimeout(function () {
   var recoveryTasks = [];
   if ('serviceWorker' in navigator) {
     recoveryTasks.push(navigator.serviceWorker.getRegistrations().then(function (registrations) {
-      return Promise.all(registrations.map(function (registration) { return registration.unregister(); }));
+      var rootScope = new URL('/', window.location.href).href;
+      return Promise.all(registrations.filter(function (registration) { return registration.scope === rootScope; }).map(function (registration) { return registration.unregister(); }));
     }));
   }
   if ('caches' in window) {
     recoveryTasks.push(caches.keys().then(function (keys) {
-      return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+      return Promise.all(keys.filter(function (key) { return key.startsWith('gitignore-'); }).map(function (key) { return caches.delete(key); }));
     }));
   }
   Promise.all(recoveryTasks).catch(function () {}).then(function () { window.location.reload(); });
@@ -320,66 +321,260 @@ if (flashMessage) {
 // ============================================================================
 // Service worker registration (PWA offline support)
 // ============================================================================
-if ('serviceWorker' in navigator) {
-  var updateAccepted = false;
-  var updateReloaded = false;
-  var waitingWorker = null;
+function isInstalledApp() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
 
-  function reloadAfterUpdate() {
-    if (updateReloaded) return;
-    updateReloaded = true;
-    window.location.reload();
+function ownServiceWorkerCaches() {
+  return caches.keys().then(function (keys) {
+    return Promise.all(keys.filter(function (key) { return key.startsWith('gitignore-'); }).map(function (key) { return caches.delete(key); }));
+  });
+}
+
+function removeServiceWorkers() {
+  var rootScope = new URL('/', window.location.href).href;
+  return navigator.serviceWorker.getRegistrations().then(function (registrations) {
+    return Promise.all(registrations.filter(function (registration) { return registration.scope === rootScope; }).map(function (registration) { return registration.unregister(); }));
+  }).then(ownServiceWorkerCaches).catch(function () {});
+}
+
+function storeOfflineStrings() {
+  if (!('caches' in window)) return;
+  var data = document.body.dataset;
+  var strings = {
+    lang: document.documentElement.lang || 'en', dir: document.documentElement.dir || 'ltr',
+    title: data.offlineTitle, heading: data.offlineHeading, message: data.offlineMessage,
+    unavailable_title: data.offlineUnavailableTitle, unavailable_heading: data.offlineUnavailableHeading,
+    unavailable_message: data.offlineUnavailableMessage, reload: data.offlineReload
+  };
+  caches.open('gitignore-offline-strings').then(function (cache) {
+    return cache.put('/offline-strings.json', new Response(JSON.stringify(strings), { headers: { 'Content-Type': 'application/json' } }));
+  }).catch(function () {});
+}
+
+var updateAccepted = false;
+var updateReloaded = false;
+var dirtyForms = new WeakSet();
+function reloadAfterUpdate() {
+  if (updateReloaded) return;
+  updateReloaded = true;
+  window.location.reload();
+}
+
+function requestUpdateReload() {
+  if (currentPageIsDirty()) return false;
+  reloadAfterUpdate();
+  return true;
+}
+
+document.querySelectorAll('form').forEach(function (form) {
+  form.addEventListener('input', function () { dirtyForms.add(form); });
+  form.addEventListener('change', function () { dirtyForms.add(form); });
+  form.addEventListener('submit', function () { dirtyForms.delete(form); });
+});
+
+function currentPageIsDirty() {
+  var dirty = false;
+  document.querySelectorAll('form').forEach(function (form) { if (dirtyForms.has(form)) dirty = true; });
+  return dirty;
+}
+
+function showUpdatePrompt(registration) {
+  if (!isInstalledApp()) {
+    if (registration && registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    return;
   }
+  var dock = document.getElementById('banner-dock');
+  if (!dock || dock.querySelector('[data-js-update]')) return;
+  var banner = document.createElement('aside');
+  banner.className = 'site-banner site-banner-info';
+  banner.setAttribute('data-js-update', '');
+  banner.setAttribute('role', 'status');
+  var message = document.createElement('span');
+  message.textContent = dock.dataset.updateAvailable || '';
+  var apply = document.createElement('button');
+  apply.type = 'button';
+  apply.className = 'btn btn-primary';
+  apply.textContent = dock.dataset.updateNow || '';
+  apply.addEventListener('click', function () {
+    if (currentPageIsDirty()) {
+      message.textContent = dock.dataset.updateReload || message.textContent;
+      return;
+    }
+    acceptAndActivateUpdate();
+  });
+  var later = document.createElement('button');
+  later.type = 'button';
+  later.className = 'btn';
+  later.textContent = dock.dataset.updateLater || '';
+  later.addEventListener('click', function () { banner.remove(); });
+  banner.append(message, apply, later);
+  dock.appendChild(banner);
+}
 
+function acceptAndActivateUpdate() {
+  updateAccepted = true;
+  navigator.serviceWorker.ready.then(function (registration) {
+    if (registration.waiting) {
+      registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      window.setTimeout(reloadAfterUpdate, 5000);
+    } else {
+      reloadAfterUpdate();
+    }
+  }).catch(reloadAfterUpdate);
+}
+
+if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', function () {
     if (updateAccepted) reloadAfterUpdate();
   });
 
-  function showUpdatePrompt(worker) {
-    if (document.querySelector('[data-js-update]')) return;
-    waitingWorker = worker;
-    var labels = document.body.dataset;
-    var banner = document.createElement('aside');
-    banner.className = 'site-banner site-banner-info';
-    banner.setAttribute('data-js-update', '');
-    banner.setAttribute('role', 'status');
-    var message = document.createElement('span');
-    message.textContent = labels.updateAvailable;
-    var apply = document.createElement('button');
-    apply.type = 'button';
-    apply.className = 'btn btn-primary';
-    apply.textContent = labels.updateNow;
-    apply.addEventListener('click', function () {
-      updateAccepted = true;
-      if (!waitingWorker) {
-        reloadAfterUpdate();
+  window.addEventListener('load', function () {
+    storeOfflineStrings();
+    var variantMeta = document.querySelector('meta[name="offline-variant"]');
+    var workerRequired = document.querySelector('meta[name="service-worker"][content="required"]') !== null;
+    if (!isInstalledApp() && !workerRequired) {
+      removeServiceWorkers();
+      return;
+    }
+    navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).then(function (registration) {
+      if (registration.waiting && navigator.serviceWorker.controller) {
+        acceptAndActivateUpdate();
         return;
       }
-      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-      window.setTimeout(reloadAfterUpdate, 5000);
-    });
-    var later = document.createElement('button');
-    later.type = 'button';
-    later.className = 'btn';
-    later.textContent = labels.updateLater;
-    later.addEventListener('click', function () { banner.remove(); });
-    banner.append(message, apply, later);
-    document.body.appendChild(banner);
-  }
-
-  window.addEventListener('load', function () {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(function (registration) {
-      if (registration.waiting && navigator.serviceWorker.controller) showUpdatePrompt(registration.waiting);
+      function checkForUpdate() { registration.update().catch(function () {}); }
+      if (variantMeta && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage({ type: 'OFFLINE_VARIANT', variant: variantMeta.content });
+      checkForUpdate();
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') checkForUpdate();
+      });
+      window.addEventListener('online', checkForUpdate);
+      window.setInterval(checkForUpdate, 60 * 60 * 1000);
       registration.addEventListener('updatefound', function () {
         var installing = registration.installing;
         if (!installing) return;
         installing.addEventListener('statechange', function () {
-          if (installing.state === 'installed' && navigator.serviceWorker.controller) showUpdatePrompt(installing);
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) showUpdatePrompt(registration);
         });
       });
-      window.setInterval(function () { registration.update().catch(function () {}); }, 60 * 60 * 1000);
-    }).catch(function () {
-      // Registration failure is non-fatal: the site works without offline caching.
-    });
+    }).catch(function () {});
   });
 }
+
+function reportBuild(response) {
+  var pageStamp = document.body.dataset.buildStamp;
+  var responseStamp = response.headers.get('X-Build');
+  if (pageStamp && responseStamp && pageStamp !== responseStamp && !currentPageIsDirty()) {
+    window.setTimeout(reloadAfterUpdate, 0);
+  } else if (pageStamp && responseStamp && pageStamp !== responseStamp && !document.querySelector('[data-build-update]')) {
+    var dock = document.getElementById('banner-dock');
+    if (dock) {
+      var notice = document.createElement('div');
+      notice.className = 'site-banner site-banner-info';
+      notice.setAttribute('data-build-update', '');
+      var label = document.createElement('span');
+      label.textContent = currentPageIsDirty() ? (dock.dataset.updateReload || dock.dataset.updateAvailable || '') : (dock.dataset.updateAvailable || '');
+      var reload = document.createElement('button');
+      reload.type = 'button';
+      reload.className = 'btn btn-primary';
+      reload.textContent = dock.dataset.updateNow || '';
+      reload.addEventListener('click', function () {
+        if (!currentPageIsDirty()) reloadAfterUpdate();
+      });
+      notice.append(label, reload);
+      dock.appendChild(notice);
+    }
+  }
+  return response;
+}
+
+var nativeFetch = window.fetch.bind(window);
+function showReconnectBanner() {
+  var dock = document.getElementById('banner-dock');
+  if (!dock || dock.querySelector('[data-js-reconnecting]')) return;
+  var banner = document.createElement('aside');
+  banner.className = 'site-banner site-banner-warning';
+  banner.setAttribute('data-js-reconnecting', '');
+  banner.setAttribute('role', 'status');
+  banner.textContent = dock.dataset.reconnecting || document.body.dataset.recoveryMessage || '';
+  dock.appendChild(banner);
+}
+
+function clearReconnectBanner() {
+  document.querySelectorAll('[data-js-reconnecting]').forEach(function (banner) { banner.remove(); });
+}
+
+function retryAfterMilliseconds(response) {
+  var value = response && response.headers.get('Retry-After');
+  if (!value) return 0;
+  var seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  var date = Date.parse(value);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
+}
+
+function recoveryDelay(attempt) {
+  var base = Math.min(30000, 1000 * Math.pow(2, Math.min(attempt, 5)));
+  return Math.round(base * (0.75 + Math.random() * 0.5));
+}
+
+function waitForRecovery(milliseconds, signal) {
+  return new Promise(function (resolve, reject) {
+    if (signal && signal.aborted) {
+      reject(signal.reason || new DOMException('The operation was aborted', 'AbortError'));
+      return;
+    }
+    var timeout = window.setTimeout(function () {
+      if (signal) signal.removeEventListener('abort', cancel);
+      resolve();
+    }, milliseconds);
+    function cancel() {
+      window.clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+      reject(signal.reason || new DOMException('The operation was aborted', 'AbortError'));
+    }
+    if (signal) signal.addEventListener('abort', cancel, { once: true });
+  });
+}
+
+async function fetchWithRecovery(input, init) {
+  var controller = new AbortController();
+  var callerSignal = (init && init.signal) || (input instanceof Request ? input.signal : null);
+  var cancelFromCaller = function () { controller.abort(callerSignal.reason); };
+  if (callerSignal) {
+    if (callerSignal.aborted) cancelFromCaller();
+    else callerSignal.addEventListener('abort', cancelFromCaller, { once: true });
+  }
+  var options = Object.assign({}, init || {}, { signal: controller.signal });
+  var timeout = window.setTimeout(function () { controller.abort(); }, 30000);
+  try {
+    return await nativeFetch(input, options);
+  } finally {
+    window.clearTimeout(timeout);
+    if (callerSignal) callerSignal.removeEventListener('abort', cancelFromCaller);
+  }
+}
+
+window.fetch = function (input, init) {
+  var request = input instanceof Request ? input : new Request(input, init || {});
+  var callerSignal = (init && init.signal) || request.signal;
+  var retryable = request.method === 'GET';
+  var attempt = 0;
+  function run() {
+    return fetchWithRecovery(request.clone(), init).then(function (response) {
+      if (response.status !== 503) {
+        clearReconnectBanner();
+        return reportBuild(response);
+      }
+      showReconnectBanner();
+      if (!retryable) return reportBuild(response);
+      return waitForRecovery(Math.max(retryAfterMilliseconds(response), recoveryDelay(attempt++)), callerSignal).then(run);
+    }).catch(function (error) {
+      if (callerSignal && callerSignal.aborted) throw error;
+      if (!retryable) throw error;
+      showReconnectBanner();
+      return waitForRecovery(recoveryDelay(attempt++), callerSignal).then(run);
+    });
+  }
+  return run();
+};

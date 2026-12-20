@@ -164,7 +164,7 @@ func Init() {
 // MODE=debug DEBUG=false runs development mode with debug off.
 func InitDebug() {
 	v, set := os.LookupEnv("DEBUG")
-	if !set {
+	if !set || v == "" {
 		return
 	}
 

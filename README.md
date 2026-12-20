@@ -158,7 +158,7 @@ make build
 | `make build` | Build debug server and client binaries for the local platform and all eight supported targets. |
 | `make test` | Run Go vet, staticcheck, govulncheck, shell checks, unit tests with coverage, then the basic binary checks. |
 | `make release` | Build production binaries, source archive, and checksums locally; it does not tag, push, or publish. |
-| `make docker` | Build the host-platform container image into the local image store; it does not push. |
+| `make docker` | Build the container image for the local platform into the local image store; it does not push. |
 | `make clean` | Remove `binaries/` and `releases/`. |
 | `make help` | List the available targets. |
 

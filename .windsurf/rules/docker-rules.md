@@ -9,7 +9,7 @@ description: "GitIgnore project requirements for docker rules; consult the refer
 
 ## CRITICAL — NEVER DO
 
-- Never run production or development Compose stacks as an AI test, mount runtime data into the checkout, or expose services on wildcard host interfaces.
+- Never run production or development Compose stacks as an AI test, mount runtime data into the checkout, or expose services on wildcard network interfaces.
 
 ## CRITICAL — ALWAYS DO
 

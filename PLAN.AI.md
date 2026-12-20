@@ -11,7 +11,7 @@ Bring the whole repository into alignment with the current AI.md and IDEA.md. AI
 - Updated all registered server-rendered pages and shared layout components to meet the page, accessibility, localization, consent, navigation, and responsive requirements.
 - Updated IDEA.md, README, and the documentation site to match current behavior and canonical configuration.
 - Implemented the current backup naming rule: scheduled full backups use the date-based name when available and a timestamped name on same-day collisions; full and manual backups are not overwritten.
-- Hardened the E2E cache override so it cannot traverse out of the project temp directory or recursively change ownership of an arbitrary host mount.
+- Hardened the E2E cache override so it cannot traverse out of the project temp directory or recursively change ownership of an arbitrary external mount.
 - Updated stale project audit and plan material against the current specification. AI.md-only defects were sent to the coordinating session for the shared template inbox; no shared aggregate file was edited here.
 
 ## Verification completed

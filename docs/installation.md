@@ -4,7 +4,7 @@ GitIgnore runs as a static server binary or as a Docker container. The template 
 
 ## Docker Compose
 
-The repository's production Compose file runs `ghcr.io/apimgr/gitignore:latest` with a Valkey cache, publishes the service on host address `172.17.0.1:64180`, and mounts persistent configuration and data directories. Valkey data is stored under `volumes/data/db/valkey`. Copy `docker/docker-compose.yml` to a deployment directory before starting it; the relative `volumes/` paths then remain outside the source checkout.
+The repository's production Compose file runs `ghcr.io/apimgr/gitignore:latest` with a Valkey cache, publishes the service at `172.17.0.1:64180`, and mounts persistent configuration and data directories. Valkey data is stored under `volumes/data/db/valkey`. Copy `docker/docker-compose.yml` to a deployment directory before starting it; the relative `volumes/` paths then remain outside the source checkout.
 
 ```sh
 cp /path/to/gitignore/docker/docker-compose.yml ./docker-compose.yml
@@ -65,7 +65,7 @@ sudo gitignore --service --install
 sudo gitignore --service start
 ```
 
-Use `gitignore --service --help` for supported service operations. Service installation changes host service configuration and should be performed on the intended deployment host.
+Use `gitignore --service --help` for supported service operations. Service installation changes system service configuration and should be performed on the intended deployment system.
 
 On Unix, a root startup creates the fixed `gitignore` service account if it is missing, assigns it ownership of runtime data, binds the listener, and then drops privileges. A non-root startup does not create an account and keeps the current user.
 

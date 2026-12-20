@@ -79,7 +79,7 @@ All paths below are dotted YAML keys. Defaults are the built-in values; settings
 |---|---|---|---|
 | `server.port` | `server.yml` | Random available port in `64000–64999` (container default: `80`) | One port or an HTTP,HTTPS pair, each `1–65535`; invalid values are replaced by a default. On Unix, a configured port below `1024` prompts before available privilege escalation; if declined or no interactive method is available, startup selects and saves an unprivileged `64000–64999` port. A failed escalation exits with an error. A change requires restart. |
 | `server.address` | `server.yml` | `"[::]"` | Listener address; invalid values reset to the default. |
-| `server.fqdn` | `server.yml` | Detected host name | Host name; `DOMAIN` has highest hostname-resolution priority. |
+| `server.fqdn` | `server.yml` | Detected FQDN | Fully qualified domain name; `DOMAIN` has highest hostname-resolution priority. |
 | `server.mode` | `server.yml` | `production` | `production`, `development`, or `debug` (aliases are documented under Environment variables). |
 | `server.debug.pprof` | `server.yml` | `true` in the debug configuration example | Boolean; effective only while the debug flag is enabled. |
 | `server.debug.log_queries` | `server.yml` | `true` in the debug configuration example | Boolean; logs SQL queries while debug is enabled. |
@@ -130,7 +130,7 @@ HTTP-01 is answered on the existing HTTP listener and TLS-ALPN-01 on the existin
 | `server.cache.password` | `secrets.yml` | Empty | Optional credential. |
 | `server.cache.db` | `server.yml` | `0` | Cache database number. |
 | `server.cache.tls` | `server.yml` | `false` | Boolean; a TLS URL scheme also enables TLS. |
-| `server.cache.tls_skip_verify` | `server.yml` | `true` when TLS is on | Boolean; set false to verify the certificate chain and host name. |
+| `server.cache.tls_skip_verify` | `server.yml` | `true` when TLS is on | Boolean; set false to verify the certificate chain and hostname. |
 | `server.cache.tls_ca`, `server.cache.tls_cert`, `server.cache.tls_key` | `server.yml` | Empty | Optional file names inside `{config_dir}/ssl/`. |
 | `server.cache.pool_size`, `server.cache.min_idle` | `server.yml` | `10`, `2` | Connection-pool counts. |
 | `server.cache.timeout` | `server.yml` | `5s` | Duration. |

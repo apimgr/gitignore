@@ -9,7 +9,7 @@ description: "GitIgnore project requirements for service rules; consult the refe
 
 ## CRITICAL — NEVER DO
 
-- Never escalate privileges unnecessarily or run service install/management actions on the development host during tests.
+- Never escalate privileges unnecessarily or run service install/management actions on the development system during tests.
 
 ## CRITICAL — ALWAYS DO
 

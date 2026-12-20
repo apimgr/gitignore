@@ -38,7 +38,7 @@ For complete details, see `AI.md` PART 5, PART 6, PART 12.
 
 **Key rules:** The server and client binary requirements, CLI behavior, artifact names, embedded build metadata, and supported targets come from AI.md.
 
-**Never:** Never enable CGO or add unapproved binary suffixes. Never run built Go binaries on the host when the spec requires container execution.
+**Never:** Never enable CGO or add unapproved binary suffixes. Never run built Go binaries on the local platform when the spec requires container execution.
 
 **Always:** Build through the specified Docker toolchain, preserve the exact artifact names and metadata, and keep server and client responsibilities separate.
 
@@ -88,7 +88,7 @@ For complete details, see `AI.md` PART 17-22.
 
 **Key rules:** Privilege escalation, service management, packaging, and supported operating systems follow the exact AI.md lifecycle and platform contracts.
 
-**Never:** Never escalate privileges unnecessarily or run service install/management actions on the development host during tests.
+**Never:** Never escalate privileges unnecessarily or run service install/management actions on the development system during tests.
 
 **Always:** Keep service operations explicit and reversible, use supported service managers, and test platform-specific behavior in the required isolated environment.
 
@@ -108,7 +108,7 @@ For complete details, see `AI.md` PART 25.
 
 **Key rules:** Dockerfiles and Compose files follow the project image, entrypoint, healthcheck, networking, mount and runtime-data requirements.
 
-**Never:** Never run production or development Compose stacks as an AI test, mount runtime data into the checkout, or expose services on wildcard host interfaces.
+**Never:** Never run production or development Compose stacks as an AI test, mount runtime data into the checkout, or expose services on wildcard network interfaces.
 
 **Always:** Use the dedicated automated test stack, named and bounded containers, project-scoped temporary data, and the required startup chain.
 
@@ -128,7 +128,7 @@ For complete details, see `AI.md` PART 27.
 
 **Key rules:** Run tests in the specified isolation; maintain ReadTheDocs content and the complete locale/accessibility requirements in AI.md.
 
-**Never:** Never use the source checkout for runtime/test data, run host-affecting tests on the host, or claim verification without actual output.
+**Never:** Never use the source checkout for runtime/test data, run tests that alter system state directly on the local platform, or claim verification without actual output.
 
 **Always:** Run the prescribed test, lint, browser/layout, docs and i18n checks; document current shipped behavior and keep translation keys/placeholders synchronized.
 

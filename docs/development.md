@@ -5,7 +5,7 @@
 - Git and Make
 - Docker with access to the `casjaysdev/go:latest` image
 
-The Makefile runs Go builds, tests, and static checks in Docker. Do not run Go build or test commands directly on the host; see the repository's [AI.md file](https://github.com/apimgr/gitignore/blob/main/AI.md) for the complete development rules.
+The Makefile runs Go builds, tests, and static checks in Docker. Do not run Go build or test commands directly on the local platform; see the repository's [AI.md file](https://github.com/apimgr/gitignore/blob/main/AI.md) for the complete development rules.
 
 ## Layout
 
@@ -25,7 +25,7 @@ The Makefile runs Go builds, tests, and static checks in Docker. Do not run Go b
 | `make build` | Build debug server and client binaries for the local platform and all eight supported targets. |
 | `make test` | Run Go vet, staticcheck, govulncheck, shell checks, unit tests with coverage, then the basic binary checks in Docker. |
 | `make release` | Build production binaries, source archive, and checksums locally; it does not tag, push, or publish. |
-| `make docker` | Build the host-platform container image into the local image store; it does not push. |
+| `make docker` | Build the container image for the local platform into the local image store; it does not push. |
 | `make clean` | Remove `binaries/` and `releases/`. |
 | `make help` | List the available targets. |
 
@@ -66,7 +66,7 @@ make build
 make release
 ```
 
-`make release` builds the production platform matrix and prepares version, source archive, and checksum assets under `releases/`; it never tags, pushes, or publishes. CI handles stable, beta, and devel releases. `make docker` builds only the host platform and loads the image into the local image store; CI handles multi-platform publishing.
+`make release` builds the production platform matrix and prepares version, source archive, and checksum assets under `releases/`; it never tags, pushes, or publishes. CI handles stable, beta, and devel releases. `make docker` builds only the local platform and loads the image into the local image store; CI handles multi-platform publishing.
 
 ## Documentation
 

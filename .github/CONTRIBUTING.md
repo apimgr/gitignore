@@ -4,7 +4,7 @@
 
 Clone the repository and use the Makefile with Docker. Go builds, tests, and
 vulnerability checks run in the `casjaysdev/go:latest` container; do not run Go
-build or test commands directly on the host.
+build or test commands directly on the local platform.
 
 ```sh
 make dev

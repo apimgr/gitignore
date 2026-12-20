@@ -9,7 +9,7 @@ description: "GitIgnore project requirements for binary rules; consult the refer
 
 ## CRITICAL — NEVER DO
 
-- Never enable CGO or add unapproved binary suffixes. Never run built Go binaries on the host when the spec requires container execution.
+- Never enable CGO or add unapproved binary suffixes. Never run built Go binaries on the local platform when the spec requires container execution.
 
 ## CRITICAL — ALWAYS DO
 

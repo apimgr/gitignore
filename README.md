@@ -160,7 +160,7 @@ make build
 | `make test` | Run Go vet, staticcheck, govulncheck, shell checks, unit tests with coverage, then the basic binary checks. |
 | `make release` | Build production binaries, source archive, and checksums locally; it does not tag, push, or publish. |
 | `make docker` | Build the container image for the local platform into the local image store; it does not push. |
-| `make clean` | Remove `binaries/` and `releases/`. |
+| `make clean` | Remove local Go build output under `$PROJECT_TMP_DIR/go/bin/` and `$PROJECT_TMP_DIR/go/release/`. |
 | `make help` | List the available targets. |
 
 Run optional browser tests separately with `./tests/e2e.sh`; full OS/service checks use `./tests/incus.sh`.

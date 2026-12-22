@@ -7,13 +7,12 @@ vulnerability checks run in the `casjaysdev/go:latest` container; do not run Go
 build or test commands directly on the local platform.
 
 ```sh
-make dev
 make test
 make build
 ```
 
-`make build` writes ignored artifacts under `binaries/`. For documentation,
-follow the project-scoped temporary output instructions in
+`make build` writes artifacts under `$PROJECT_TMP_DIR/go/bin/`, outside the
+checkout. For documentation, follow the project-scoped temporary output instructions in
 [`docs/development.md`](../docs/development.md). That guide also covers the
 container, integration, browser, and documentation workflows.
 

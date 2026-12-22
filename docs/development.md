@@ -26,7 +26,7 @@ The Makefile runs Go builds, tests, and static checks in Docker. Do not run Go b
 | `make test` | Run Go vet, staticcheck, govulncheck, shell checks, unit tests with coverage, then the basic binary checks in Docker. |
 | `make release` | Build production binaries, source archive, and checksums locally; it does not tag, push, or publish. |
 | `make docker` | Build the container image for the local platform into the local image store; it does not push. |
-| `make clean` | Remove `binaries/` and `releases/`. |
+| `make clean` | Remove local Go build output under `$PROJECT_TMP_DIR/go/bin/` and `$PROJECT_TMP_DIR/go/release/`. |
 | `make help` | List the available targets. |
 
 ```sh
@@ -66,7 +66,7 @@ make build
 make release
 ```
 
-`make release` builds the production platform matrix and prepares version, source archive, and checksum assets under `releases/`; it never tags, pushes, or publishes. CI handles stable, beta, and devel releases. `make docker` builds only the local platform and loads the image into the local image store; CI handles multi-platform publishing.
+`make release` builds the production platform matrix and prepares version, source archive, and checksum assets under `$PROJECT_TMP_DIR/go/release/`; it never tags, pushes, or publishes. CI handles stable, beta, and devel releases. `make docker` builds only the local platform and loads the image into the local image store; CI handles multi-platform publishing.
 
 ## Documentation
 

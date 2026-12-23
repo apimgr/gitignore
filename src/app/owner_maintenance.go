@@ -14,7 +14,7 @@ import (
 	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/db"
 	apppath "github.com/apimgr/gitignore/src/path"
-	"github.com/apimgr/gitignore/src/service"
+	"github.com/apimgr/gitignore/src/svcmgr"
 	"golang.org/x/term"
 )
 
@@ -45,7 +45,7 @@ func handleOwnerMaintenance(cmd string, cfg *config.ServerConfig, dataDir, logsD
 	if cfg == nil {
 		return errors.New("configuration is unavailable")
 	}
-	if !service.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
+	if !svcmgr.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
 		return errors.New("operator authorization required")
 	}
 	if err := db.Init(dataDir, databaseConnectionConfig(cfg)); err != nil {

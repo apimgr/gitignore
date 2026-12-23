@@ -9,7 +9,7 @@ INTERNAL_NAME=$(awk '/^## Project variables/{inside=1; next} /^## /{inside=0} in
 TMP_ROOT="${TMPDIR:-$HOME/.local/tmp}"
 PROJECT_TMP_DIR="$TMP_ROOT/$PROJECT_ORG/$INTERNAL_NAME"
 mkdir -p "$PROJECT_TMP_DIR/runs"
-TEST_ROOT=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-cache-test-XXXXXX")
+TEST_ROOT=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 trap 'rm -r -- "$TEST_ROOT"' EXIT
 TEST_TMP="$TEST_ROOT/tmp"
 mkdir -p "$TEST_TMP/$PROJECT_ORG/$INTERNAL_NAME/go"

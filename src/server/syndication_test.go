@@ -13,6 +13,7 @@ import (
 )
 
 func TestSitemapContainsPublicPagesAndCatalog(t *testing.T) {
+	t.Setenv("DOMAIN", "catalog.example.com")
 	manager, err := template.New()
 	if err != nil {
 		t.Fatal(err)
@@ -20,7 +21,7 @@ func TestSitemapContainsPublicPagesAndCatalog(t *testing.T) {
 	s := newTestPageServer()
 	s.config.Templates = manager
 	r := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
-	r.Host = "catalog.example.test"
+	r.Host = "catalog.example.com"
 	w := httptest.NewRecorder()
 	s.handleSitemap(w, r)
 	if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/xml") {
@@ -35,7 +36,7 @@ func TestSitemapContainsPublicPagesAndCatalog(t *testing.T) {
 	}
 	seen := make(map[string]bool, len(doc.URLs))
 	for _, item := range doc.URLs {
-		if !strings.HasPrefix(item.Loc, "http://catalog.example.test/") {
+		if !strings.HasPrefix(item.Loc, "http://catalog.example.com/") {
 			t.Errorf("sitemap URL is not absolute for request host: %s", item.Loc)
 		}
 		if strings.Contains(item.Loc, "/api/") || strings.Contains(item.Loc, "/server/preferences") || strings.Contains(item.Loc, "/server/contact") {
@@ -44,13 +45,14 @@ func TestSitemapContainsPublicPagesAndCatalog(t *testing.T) {
 		seen[item.Loc] = true
 	}
 	for _, path := range []string{"/", "/server/docs/swagger", "/server/docs/graphql", "/template/Go"} {
-		if !seen["http://catalog.example.test"+path] {
+		if !seen["http://catalog.example.com"+path] {
 			t.Errorf("sitemap omitted %s", path)
 		}
 	}
 }
 
 func TestSitemapHonorsRobotsDenyAndSplitsLargeCatalog(t *testing.T) {
+	t.Setenv("DOMAIN", "catalog.example.com")
 	s := newTestPageServer()
 	s.config.Cfg.Web.Robots.Allow = []string{"/"}
 	s.config.Cfg.Web.Robots.Deny = []string{"/server/docs", "/template/Go"}
@@ -64,7 +66,7 @@ func TestSitemapHonorsRobotsDenyAndSplitsLargeCatalog(t *testing.T) {
 	}
 	// The two configured slots force the index route even without catalog data.
 	r := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
-	r.Host = "catalog.example.test"
+	r.Host = "catalog.example.com"
 	w := httptest.NewRecorder()
 	s.handleSitemap(w, r)
 	if !strings.Contains(w.Body.String(), "sitemapindex") {
@@ -83,6 +85,7 @@ func TestSitemapHonorsRobotsDenyAndSplitsLargeCatalog(t *testing.T) {
 }
 
 func TestSyndicationFeedsAreValidEmptyAndCacheable(t *testing.T) {
+	t.Setenv("DOMAIN", "catalog.example.com")
 	s := newTestPageServer()
 	s.config.Cfg.Server.SEO.Feed.Title = "GitIgnore \x01 & <catalog>"
 	for _, tc := range []struct {
@@ -91,13 +94,13 @@ func TestSyndicationFeedsAreValidEmptyAndCacheable(t *testing.T) {
 	}{{"/feed.xml", "application/atom+xml", s.handleAtomFeed}, {"/rss.xml", "application/rss+xml", s.handleRSSFeed}} {
 		t.Run(tc.path, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
-			r.Host = "catalog.example.test"
+			r.Host = "catalog.example.com"
 			w := httptest.NewRecorder()
 			tc.handler(w, r)
 			if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), tc.contentType) {
 				t.Fatalf("feed response = %d %q", w.Code, w.Header().Get("Content-Type"))
 			}
-			if !strings.Contains(w.Body.String(), "catalog.example.test") || w.Header().Get("ETag") == "" || w.Header().Get("Last-Modified") == "" {
+			if !strings.Contains(w.Body.String(), "catalog.example.com") || w.Header().Get("ETag") == "" || w.Header().Get("Last-Modified") == "" {
 				t.Fatalf("feed omitted request URL or cache validators: headers=%v body=%s", w.Header(), w.Body.String())
 			}
 			if !strings.Contains(w.Body.String(), "&amp; &lt;catalog&gt;") || strings.ContainsRune(w.Body.String(), '\x01') {

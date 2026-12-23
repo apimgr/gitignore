@@ -17,7 +17,7 @@ import (
 	"github.com/apimgr/gitignore/src/db"
 	"github.com/apimgr/gitignore/src/pgp"
 	"github.com/apimgr/gitignore/src/server"
-	"github.com/apimgr/gitignore/src/service"
+	"github.com/apimgr/gitignore/src/svcmgr"
 	"golang.org/x/term"
 )
 
@@ -31,7 +31,7 @@ func handleSecurityMaintenance(configPath, dataDir, logsDir string, args []strin
 	if err != nil {
 		return fmt.Errorf("%s: %w", cliText("cli.security.load_config_failed"), err)
 	}
-	if !service.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
+	if !svcmgr.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
 		return errors.New(cliText("cli.security.operator_required"))
 	}
 	if err := db.Init(dataDir); err != nil {

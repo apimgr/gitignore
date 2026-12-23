@@ -11,6 +11,7 @@ import (
 )
 
 func TestLLMSTxtRoutesAndGeneratedEndpoints(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	cfg := config.DefaultConfig()
 	cfg.Server.Branding.Title = "GitIgnore API"
 	cfg.Web.APIContact = "api@example.com"

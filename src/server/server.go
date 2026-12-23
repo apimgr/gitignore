@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/apimgr/gitignore/src/blocklist"
 	"github.com/apimgr/gitignore/src/common/i18n"
+	"github.com/apimgr/gitignore/src/common/urlutil"
 	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/db"
 	"github.com/apimgr/gitignore/src/geoip"
@@ -172,6 +174,7 @@ type Server struct {
 	contactReviews       map[string]time.Time
 	learnedOriginsMu     sync.Mutex
 	learnedOrigins       map[string]time.Time
+	proxyHostSamples     map[string][]time.Time
 }
 
 type headResponseWriter struct {
@@ -255,6 +258,7 @@ func New(config *ServerOptions) *Server {
 		contactTokens:     map[string]time.Time{},
 		contactReviews:    map[string]time.Time{},
 		learnedOrigins:    map[string]time.Time{},
+		proxyHostSamples:  map[string][]time.Time{},
 		abuseRequests:     map[string][]abuseRequest{},
 		abuseAlerted:      map[string]time.Time{},
 		temporaryBlocks:   map[string]db.IPBlock{},
@@ -1093,10 +1097,7 @@ func (s *Server) configureTLS() error {
 	})
 	s.sslManager = mgr
 
-	var domains []string
-	if s.currentConfig().Server.FQDN != "" {
-		domains = append(domains, s.currentConfig().Server.FQDN)
-	}
+	domains := fqdnDomains(s.configuredDomains())
 
 	tlsConfig, err := mgr.GetTLSConfig(domains)
 	if err != nil {
@@ -1112,10 +1113,7 @@ func (s *Server) RenewTLS(ctx context.Context) error {
 	if s == nil || s.sslManager == nil {
 		return errors.New("SSL manager is unavailable")
 	}
-	var domains []string
-	if cfg := s.currentConfig(); cfg != nil && cfg.Server.FQDN != "" {
-		domains = append(domains, cfg.Server.FQDN)
-	}
+	domains := fqdnDomains(s.configuredDomains())
 	return s.sslManager.Renew(ctx, domains)
 }
 
@@ -1203,6 +1201,9 @@ func parseCookieMaxAge(s string) int {
 
 // detectServerURL determines the server URL from request headers
 func (s *Server) detectServerURL(r *http.Request) string {
+	if r == nil {
+		return s.configuredServerURL()
+	}
 	if s.isTorRequest(r) {
 		address, _ := s.torOnionAddress.Load().(string)
 		if address != "" {
@@ -1216,30 +1217,260 @@ func (s *Server) detectServerURL(r *http.Request) string {
 	// trusted proxy (AI.md PART 12 "X-Forwarded-* trust gate"). Headers from a
 	// non-trusted peer are dropped so an attacker reaching the binary directly
 	// cannot forge the proto/host used for URL construction.
-	if s.isTrustedPeer(r.RemoteAddr) {
-		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-			host := r.Header.Get("X-Forwarded-Host")
-			if host == "" {
-				host = r.Host
+	cfg := s.currentConfig()
+	development := cfg != nil && cfg.Server.Mode != "production"
+	domains, _, _ := urlutil.NormalizeDomainEntries(os.Getenv("DOMAIN"), development)
+	domains = fqdnDomains(domains)
+	trustedProxy := s.isTrustedPeer(r.RemoteAddr)
+	if trustedProxy {
+		for _, header := range []string{"X-Forwarded-Host", "X-Real-Host", "X-Original-Host"} {
+			if host := firstHeaderValue(r.Header.Get(header)); host != "" {
+				if normalized, ok := normalizeRequestHost(host, development); ok && normalized != "localhost" {
+					return s.buildDetectedURL(r, normalized, true)
+				}
 			}
-			return fmt.Sprintf("%s://%s", proto, host)
 		}
 	}
-
-	// Check for config FQDN
-	if s.currentConfig() != nil && s.currentConfig().Server.FQDN != "" {
-		if host, overlay := overlayRequestHost(s.currentConfig().Server.FQDN); overlay {
-			return "http://" + host
+	if host, ok := normalizeRequestHost(r.Host, development); ok && host != "localhost" && (trustedProxy || s.ownRequestHost(host, domains)) {
+		return s.buildDetectedURL(r, host, trustedProxy)
+	}
+	if len(domains) > 0 {
+		return s.buildConfiguredURL(r, domains[0])
+	}
+	if hostname, err := os.Hostname(); err == nil {
+		if normalized, ok := urlutil.NormalizeHostName(hostname, development); ok {
+			return s.buildConfiguredURL(r, normalized)
 		}
-		return fmt.Sprintf("https://%s", s.currentConfig().Server.FQDN)
 	}
+	if normalized, ok := urlutil.NormalizeHostName(os.Getenv("HOSTNAME"), development); ok {
+		return s.buildConfiguredURL(r, normalized)
+	}
+	if address := detectedPublicAddress(); address != "" {
+		return s.buildConfiguredURL(r, address)
+	}
+	return ""
+}
 
-	// Default to request host
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
+func (s *Server) configuredServerURL() string {
+	cfg := s.currentConfig()
+	if cfg == nil {
+		return ""
 	}
-	return fmt.Sprintf("%s://%s", scheme, r.Host)
+	development := cfg.Server.Mode != "production"
+	domains, _, _ := urlutil.NormalizeDomainEntries(os.Getenv("DOMAIN"), development)
+	for _, domain := range fqdnDomains(domains) {
+		return s.buildConfiguredURL(nil, domain)
+	}
+	return ""
+}
+
+func fqdnDomains(domains []string) []string {
+	filtered := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		if domain != "localhost" {
+			filtered = append(filtered, domain)
+		}
+	}
+	return filtered
+}
+
+func (s *Server) buildConfiguredURL(r *http.Request, host string) string {
+	cfg := s.currentConfig()
+	proto := "http"
+	port := ""
+	if cfg != nil {
+		ports := strings.Split(strings.TrimSpace(cfg.Server.Port), ",")
+		if cfg.Server.SSL.Enabled || containsPort(ports, "443") {
+			proto = "https"
+		}
+		port = listenerPort(cfg.Server.Port, proto)
+	}
+	if r != nil && r.TLS != nil {
+		proto = "https"
+	}
+	if r != nil && s.isTrustedPeer(r.RemoteAddr) {
+		proto = proxyScheme(r)
+		for _, value := range []string{r.Header.Get("X-Forwarded-Port"), r.Header.Get("X-Real-Port")} {
+			if normalized, ok := normalizeURLPort(firstHeaderValue(value)); ok {
+				port = normalized
+				break
+			}
+		}
+	}
+	if port == "" && r != nil {
+		_, hostPort, err := net.SplitHostPort(r.Host)
+		if err == nil {
+			port, _ = normalizeURLPort(hostPort)
+		}
+	}
+	return buildURL(proto, host, port)
+}
+
+func listenerPort(value, proto string) string {
+	ports := strings.Split(strings.TrimSpace(value), ",")
+	for _, candidate := range ports {
+		candidate = strings.TrimSpace(candidate)
+		if (proto == "https" && candidate == "443") || (proto == "http" && candidate == "80") {
+			return candidate
+		}
+	}
+	if len(ports) > 0 {
+		return strings.TrimSpace(ports[0])
+	}
+	return ""
+}
+
+func containsPort(ports []string, want string) bool {
+	for _, port := range ports {
+		if strings.TrimSpace(port) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func firstHeaderValue(value string) string {
+	return strings.TrimSpace(strings.Split(value, ",")[0])
+}
+
+func normalizeRequestHost(value string, development bool) (string, bool) {
+	value = firstHeaderValue(value)
+	host := value
+	if parsedHost, _, err := net.SplitHostPort(value); err == nil {
+		host = parsedHost
+	}
+	return urlutil.NormalizeHostName(host, development)
+}
+
+func (s *Server) configuredDomains() []string {
+	cfg := s.currentConfig()
+	development := cfg != nil && cfg.Server.Mode != "production"
+	domains, _, _ := urlutil.NormalizeDomainEntries(os.Getenv("DOMAIN"), development)
+	return domains
+}
+
+func (s *Server) ownRequestHost(host string, domains []string) bool {
+	if host == "localhost" {
+		return false
+	}
+	for _, domain := range domains {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	if s.isLearnedOwnHost(host) {
+		return true
+	}
+	if len(domains) == 0 {
+		if hostname, err := os.Hostname(); err == nil {
+			if normalized, ok := urlutil.NormalizeHostName(hostname, true); ok && normalized == host {
+				return true
+			}
+		}
+		if normalized, ok := urlutil.NormalizeHostName(os.Getenv("HOSTNAME"), true); ok && normalized == host {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) buildDetectedURL(r *http.Request, host string, trustedProxy bool) string {
+	proto := "http"
+	if r != nil && r.TLS != nil {
+		proto = "https"
+	}
+	if trustedProxy {
+		proto = proxyScheme(r)
+	}
+	port := ""
+	if trustedProxy {
+		for _, value := range []string{r.Header.Get("X-Forwarded-Port"), r.Header.Get("X-Real-Port")} {
+			if normalized, ok := normalizeURLPort(firstHeaderValue(value)); ok {
+				port = normalized
+				break
+			}
+		}
+	}
+	if port == "" && trustedProxy {
+		for _, forwardedHost := range []string{r.Header.Get("X-Forwarded-Host"), r.Header.Get("X-Real-Host"), r.Header.Get("X-Original-Host")} {
+			forwardedHost = firstHeaderValue(forwardedHost)
+			_, hostPort, err := net.SplitHostPort(forwardedHost)
+			if err != nil {
+				continue
+			}
+			normalizedHost, valid := normalizeRequestHost(forwardedHost, true)
+			if valid && normalizedHost == host {
+				port, _ = normalizeURLPort(hostPort)
+				if port != "" {
+					break
+				}
+			}
+		}
+	}
+	if port == "" && r != nil {
+		_, hostPort, err := net.SplitHostPort(r.Host)
+		if err == nil {
+			port, _ = normalizeURLPort(hostPort)
+		}
+	}
+	if port == "" {
+		if cfg := s.currentConfig(); cfg != nil {
+			port = listenerPort(cfg.Server.Port, proto)
+		}
+	}
+	return buildURL(proto, host, port)
+}
+
+func buildURL(proto, host, port string) string {
+	port = strings.TrimSpace(port)
+	if normalized, ok := normalizeURLPort(port); ok {
+		port = normalized
+	} else {
+		port = ""
+	}
+	if (proto == "http" && port == "80") || (proto == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		return proto + "://" + host + ":" + port
+	}
+	return proto + "://" + host
+}
+
+func normalizeURLPort(value string) (string, bool) {
+	port, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || port < 1 || port > 65535 {
+		return "", false
+	}
+	return strconv.Itoa(port), true
+}
+
+func detectedPublicAddress() string {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, address := range addresses {
+		var ip net.IP
+		switch value := address.(type) {
+		case *net.IPNet:
+			ip = value.IP
+		case *net.IPAddr:
+			ip = value.IP
+		}
+		if ip == nil {
+			continue
+		}
+		parsed, err := netip.ParseAddr(ip.String())
+		if err != nil || !parsed.IsGlobalUnicast() || parsed.IsPrivate() || parsed.IsLoopback() || parsed.IsLinkLocalUnicast() || parsed.IsUnspecified() {
+			continue
+		}
+		if parsed.Is6() {
+			return "[" + parsed.String() + "]"
+		}
+		return parsed.String()
+	}
+	return ""
 }
 
 func overlayRequestHost(host string) (string, bool) {

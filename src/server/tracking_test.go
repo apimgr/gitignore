@@ -36,6 +36,34 @@ func TestReadConsentRejectsMalformedPercentEncoding(t *testing.T) {
 	}
 }
 
+func TestTrackingCSPIncludesDomainAndLearnedProxyOrigins(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
+	cfg := config.DefaultConfig()
+	s := New(&ServerOptions{Cfg: cfg})
+	s.trustedProxies = buildTrustedProxies("127.0.0.1", nil)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.RemoteAddr = "127.0.0.1:54321"
+	request.Header.Set("X-Forwarded-Host", "api.example.com")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	for range corsMinHostSamples {
+		s.learnForwardedOrigin(request)
+	}
+
+	policy := s.trackingCSP(request, "/api/v1")
+	connect := ""
+	for _, directive := range strings.Split(policy, "; ") {
+		if strings.HasPrefix(directive, "connect-src ") {
+			connect = directive
+			break
+		}
+	}
+	for _, origin := range []string{"https://example.com", "https://api.example.com"} {
+		if !strings.Contains(connect, origin) {
+			t.Errorf("CSP connect-src missing %s: %s", origin, connect)
+		}
+	}
+}
+
 func TestConsentWithdrawalClearsStoredCategoryAndSiteData(t *testing.T) {
 	s := &Server{config: &ServerOptions{Cfg: config.DefaultConfig()}}
 	req := httptest.NewRequest(http.MethodPost, "/server/consent", nil)

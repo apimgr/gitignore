@@ -233,6 +233,7 @@ func TestHandleGraphiQLPage(t *testing.T) {
 }
 
 func TestHandleAPIHelpMCPShape(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestPageServer()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/help/mcp", nil)
 	rec := httptest.NewRecorder()

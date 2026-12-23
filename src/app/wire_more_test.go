@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"github.com/apimgr/gitignore/src/config"
+	signalmgr "github.com/apimgr/gitignore/src/signal"
 )
 
 // signal_unix.go / signal_linux.go: registering a channel for OS signal
 // delivery has no destructive effect and is safe to exercise directly.
 func TestNotifyShutdownSignalsDoesNotPanic(t *testing.T) {
 	ch := make(chan os.Signal, 1)
-	notifyShutdownSignals(ch)
+	signalmgr.NotifyShutdownSignals(ch)
 }
 
 // email_wire.go pure helpers.

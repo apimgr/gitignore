@@ -173,13 +173,13 @@ func TestMCPRejectsInvalidOriginAndMethod(t *testing.T) {
 }
 
 func TestMCPOriginRequiresExplicitOrOwnOrigin(t *testing.T) {
-	t.Setenv("DOMAIN", "")
+	t.Setenv("DOMAIN", "gitignore.com")
 	cfg := config.DefaultConfig()
 	s := New(&ServerOptions{Version: "test", Cfg: cfg})
 	request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-	request.Host = "gitignore.example"
+	request.Host = "gitignore.com"
 
-	request.Header.Set("Origin", "http://gitignore.example")
+	request.Header.Set("Origin", "http://gitignore.com")
 	if !s.validMCPOrigin(request) {
 		t.Fatal("request's own origin was rejected")
 	}
@@ -188,10 +188,32 @@ func TestMCPOriginRequiresExplicitOrOwnOrigin(t *testing.T) {
 		t.Fatal("wildcard CORS default authorized an unrelated MCP origin")
 	}
 
-	cfg.Server.CORS.AllowedOrigins = []string{"https://client.example"}
-	request.Header.Set("Origin", "https://client.example")
+	cfg.Web.CORS = "https://client.example.com"
+	request.Header.Set("Origin", "https://client.example.com")
 	if !s.validMCPOrigin(request) {
 		t.Fatal("explicit CORS origin was rejected for MCP")
+	}
+}
+
+func TestMCPLocalSelfOriginIsTrustedOnlyWithoutDOMAIN(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := config.DefaultConfig()
+	cfg.Server.Port = "80"
+	s := New(&ServerOptions{Cfg: cfg})
+	request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	request.Host = "evil.example.com"
+	request.Header.Set("Origin", "http://localhost")
+	if !s.validMCPOrigin(request) {
+		t.Fatal("loopback self-origin was rejected with DOMAIN unset")
+	}
+	request.Header.Set("Origin", "http://evil.example.com")
+	if s.validMCPOrigin(request) {
+		t.Fatal("untrusted request Host was treated as an own origin")
+	}
+	t.Setenv("DOMAIN", "example.com")
+	request.Header.Set("Origin", "http://localhost")
+	if s.validMCPOrigin(request) {
+		t.Fatal("loopback self-origin was trusted while DOMAIN is configured")
 	}
 }
 
@@ -269,25 +291,27 @@ func TestParseCookieMaxAge(t *testing.T) {
 // TestDetectServerURLFromConfiguredFQDN verifies the configured FQDN wins when
 // no trusted-proxy headers are present.
 func TestDetectServerURLFromConfiguredFQDN(t *testing.T) {
+	t.Setenv("DOMAIN", "")
 	s := &Server{config: &ServerOptions{Cfg: &config.ServerConfig{Server: config.ServerSettings{FQDN: "example.com"}}}}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "203.0.113.5:1234"
 
-	if got := s.detectServerURL(req); got != "https://example.com" {
-		t.Errorf("detectServerURL() = %q, want https://example.com", got)
+	if got := s.detectServerURL(req); got != "" {
+		t.Errorf("detectServerURL() = %q, want unresolved URL", got)
 	}
 }
 
 // TestDetectServerURLDefaultsToRequestHost verifies the fallback to the
 // request's Host header and scheme when nothing else is configured.
 func TestDetectServerURLDefaultsToRequestHost(t *testing.T) {
+	t.Setenv("DOMAIN", "gitignore.com")
 	s := &Server{config: &ServerOptions{}}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "203.0.113.5:1234"
-	req.Host = "gitignore.example"
+	req.Host = "gitignore.com"
 
-	if got := s.detectServerURL(req); got != "http://gitignore.example" {
-		t.Errorf("detectServerURL() = %q, want http://gitignore.example", got)
+	if got := s.detectServerURL(req); got != "http://gitignore.com" {
+		t.Errorf("detectServerURL() = %q, want http://gitignore.com", got)
 	}
 }
 
@@ -295,31 +319,86 @@ func TestDetectServerURLDefaultsToRequestHost(t *testing.T) {
 // X-Forwarded-* headers are honored only from a trusted proxy peer
 // (AI.md PART 12 "X-Forwarded-* trust gate").
 func TestDetectServerURLTrustsForwardedHeadersFromTrustedPeer(t *testing.T) {
+	t.Setenv("DOMAIN", "")
 	s := &Server{config: &ServerOptions{}}
 	s.trustedProxies = buildTrustedProxies("127.0.0.1", nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "127.0.0.1:5555"
 	req.Header.Set("X-Forwarded-Proto", "https")
-	req.Header.Set("X-Forwarded-Host", "proxied.example")
+	req.Header.Set("X-Forwarded-Host", "proxied.example.com")
 
-	if got := s.detectServerURL(req); got != "https://proxied.example" {
-		t.Errorf("detectServerURL() = %q, want https://proxied.example", got)
+	if got := s.detectServerURL(req); got != "https://proxied.example.com" {
+		t.Errorf("detectServerURL() = %q, want https://proxied.example.com", got)
+	}
+}
+
+func TestDetectServerURLUsesPortFromForwardedHost(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := config.DefaultConfig()
+	cfg.Server.Port = "64591"
+	s := New(&ServerOptions{Cfg: cfg})
+	s.trustedProxies = buildTrustedProxies("127.0.0.1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	req.Header.Set("X-Forwarded-Host", "proxied.example.com:8080")
+	if got := s.detectServerURL(req); got != "https://proxied.example.com:8080" {
+		t.Fatalf("detectServerURL() = %q, want forwarded host port", got)
 	}
 }
 
 // TestDetectServerURLIgnoresForwardedHeadersFromUntrustedPeer verifies a
 // non-trusted peer cannot forge the proto/host used for URL construction.
 func TestDetectServerURLIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
+	t.Setenv("DOMAIN", "direct.example.com")
 	s := &Server{config: &ServerOptions{}}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "203.0.113.9:5555"
-	req.Host = "direct.example"
+	req.Host = "direct.example.com"
 	req.Header.Set("X-Forwarded-Proto", "https")
 	req.Header.Set("X-Forwarded-Host", "evil.example")
 
-	if got := s.detectServerURL(req); got != "http://direct.example" {
-		t.Errorf("detectServerURL() = %q, want http://direct.example", got)
+	if got := s.detectServerURL(req); got != "http://direct.example.com" {
+		t.Errorf("detectServerURL() = %q, want http://direct.example.com", got)
+	}
+}
+
+func TestDetectServerURLRejectsUntrustedHostAndUsesNormalizedDomain(t *testing.T) {
+	t.Setenv("DOMAIN", "https://API.Example.com/path")
+	s := &Server{config: &ServerOptions{}}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "203.0.113.9:5555"
+	req.Host = "attacker.example"
+	if got := s.detectServerURL(req); got != "http://api.example.com" {
+		t.Fatalf("detectServerURL() = %q, want normalized DOMAIN URL", got)
+	}
+}
+
+func TestDetectServerURLUsesConfiguredListenPortForDomainFallback(t *testing.T) {
+	t.Setenv("DOMAIN", "api.example.com")
+	cfg := config.DefaultConfig()
+	cfg.Server.Port = "64591"
+	s := New(&ServerOptions{Cfg: cfg})
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "203.0.113.9:5555"
+	req.Host = "attacker.example.com"
+	if got := s.detectServerURL(req); got != "http://api.example.com:64591" {
+		t.Fatalf("detectServerURL() = %q, want configured listener port", got)
+	}
+}
+
+func TestBuildURLStripsDefaultPortsAndRejectsInvalidPorts(t *testing.T) {
+	for _, test := range []struct{ proto, port, want string }{
+		{"http", "80", "http://example.com"},
+		{"https", "443", "https://example.com"},
+		{"https", "8443", "https://example.com:8443"},
+		{"https", "99999", "https://example.com"},
+		{"https", "443/path", "https://example.com"},
+	} {
+		if got := buildURL(test.proto, "example.com", test.port); got != test.want {
+			t.Errorf("buildURL(%q, %q) = %q, want %q", test.proto, test.port, got, test.want)
+		}
 	}
 }
 

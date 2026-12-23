@@ -12,6 +12,9 @@ on:
 permissions:
   contents: read
 
+env:
+  INTERNAL_NAME: gitignore
+
 concurrency:
   group: ${{ forgejo.workflow }}-${{ forgejo.ref }}
   cancel-in-progress: true
@@ -79,9 +82,9 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - name: Scan Go vulnerabilities
         run: |
-          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${{ forgejo.event.repository.name }}"
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${INTERNAL_NAME}"
           mkdir -p "$PROJECT_TMP_DIR/runs" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
-          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${{ forgejo.event.repository.name }}-XXXXXX")
+          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
           mkdir -p "$RUN_DIR/go-tmp"
           trap 'if [ -d "$RUN_DIR" ]; then rm -r -- "$RUN_DIR"; fi' EXIT
           export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build" GOTMPDIR="$RUN_DIR/go-tmp"
@@ -97,9 +100,9 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
       - name: Lint Go and CSS
         run: |
-          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${{ forgejo.event.repository.name }}"
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${INTERNAL_NAME}"
           mkdir -p "$PROJECT_TMP_DIR/runs" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
-          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${{ forgejo.event.repository.name }}-XXXXXX")
+          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
           mkdir -p "$RUN_DIR/go-tmp"
           trap 'if [ -d "$RUN_DIR" ]; then rm -r -- "$RUN_DIR"; fi' EXIT
           export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build" GOTMPDIR="$RUN_DIR/go-tmp"
@@ -120,15 +123,17 @@ jobs:
 
       - name: Run tests with coverage
         run: |
-          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${{ forgejo.event.repository.name }}"
+          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${INTERNAL_NAME}"
           mkdir -p "$TEMP_ROOT/runs" "$TEMP_ROOT/go/mod" "$TEMP_ROOT/go/build"
-          TEST_TMP=$(mktemp -d "$TEMP_ROOT/runs/${{ forgejo.event.repository.name }}-XXXXXX")
-          trap 'case "$TEST_TMP" in "$TEMP_ROOT/runs/${{ forgejo.event.repository.name }}-"*) rm -r -- "$TEST_TMP" ;; esac' EXIT
+          TEST_TMP=$(mktemp -d "$TEMP_ROOT/runs/${INTERNAL_NAME}-XXXXXX")
+          trap 'case "$TEST_TMP" in "$TEMP_ROOT/runs/${INTERNAL_NAME}-"*) rm -r -- "$TEST_TMP" ;; esac' EXIT
           mkdir -p "$TEST_TMP/go-tmp"
           export TMPDIR="$TEST_TMP"
           export GOMODCACHE="$TEMP_ROOT/go/mod" GOCACHE="$TEMP_ROOT/go/build" GOTMPDIR="$TEST_TMP/go-tmp"
           go test -run 'TestKeyConsistency|TestLocalesFS' ./src/common/i18n/...
-          go test -cover -coverprofile="$TEST_TMP/coverage.out" ./...
+          mkdir -p "$TEST_TMP/data"
+          TMPDIR="$TEST_TMP" go test -cover ./... -args -test.gocoverdir="$TEST_TMP/data"
+          go tool covdata textfmt -i="$TEST_TMP/data" -o="$TEST_TMP/coverage.out"
           THRESHOLD=60
           PCT=$(go tool cover -func="$TEST_TMP/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
           if [ "$PCT" -lt "$THRESHOLD" ]; then
@@ -176,7 +181,8 @@ jobs:
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$FORGEJO_ENV"
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=$BUILD_EPOCH" >> "$FORGEJO_ENV"
-          echo "BUILD_DATE=$(date -u -d @${BUILD_EPOCH} +\"%Y-%m-%dT%H:%M:%SZ\")" >> "$FORGEJO_ENV"
+          BUILD_DATE=$(date -u -d "@${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")
+          echo "BUILD_DATE=$BUILD_DATE" >> "$FORGEJO_ENV"
           if [ -f site.txt ]; then
             echo "OFFICIAL_SITE=$(cat site.txt)" >> "$FORGEJO_ENV"
           else
@@ -188,9 +194,9 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${{ forgejo.event.repository.name }}"
+          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${INTERNAL_NAME}"
           mkdir -p "$TEMP_ROOT/runs" "$TEMP_ROOT/go/mod" "$TEMP_ROOT/go/build"
-          OUTPUT_DIR=$(mktemp -d "$TEMP_ROOT/runs/${{ forgejo.event.repository.name }}-XXXXXX")
+          OUTPUT_DIR=$(mktemp -d "$TEMP_ROOT/runs/${INTERNAL_NAME}-XXXXXX")
           echo "OUTPUT_DIR=$OUTPUT_DIR" >> "$FORGEJO_ENV"
           export GOMODCACHE="$TEMP_ROOT/go/mod" GOCACHE="$TEMP_ROOT/go/build" GOTMPDIR="$OUTPUT_DIR/go-tmp"
           mkdir -p "$GOTMPDIR"
@@ -209,9 +215,9 @@ jobs:
       - name: Remove temporary build output
         if: always() && env.OUTPUT_DIR != ''
         run: |
-          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${{ forgejo.event.repository.name }}"
+          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ forgejo.repository_owner }}/${INTERNAL_NAME}"
           case "$OUTPUT_DIR" in
-            "$TEMP_ROOT/runs/${{ forgejo.event.repository.name }}-"*) rm -r -- "$OUTPUT_DIR" ;;
+            "$TEMP_ROOT/runs/${INTERNAL_NAME}-"*) rm -r -- "$OUTPUT_DIR" ;;
             *) echo "refusing to remove unexpected build path" >&2; exit 1 ;;
           esac
 

@@ -485,6 +485,7 @@ func readSecrets(path string) (map[string]interface{}, error) {
 	if values == nil {
 		values = map[string]interface{}{}
 	}
+	canonicalSecretsToRuntime(values)
 	lastGoodConfigYAML[configFileCacheKey(path)] = append([]byte(nil), data...)
 	return values, nil
 }
@@ -515,7 +516,9 @@ func writeSecrets(path string, values map[string]interface{}) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("%s: %w", configText("cli.config.secrets_directory_create_failed"), err)
 	}
-	content, err := yaml.Marshal(values)
+	canonical := cloneSecretMap(values)
+	runtimeSecretsToCanonical(canonical)
+	content, err := yaml.Marshal(canonical)
 	if err != nil {
 		return fmt.Errorf("%s: %w", configText("cli.config.secrets_encode_failed"), err)
 	}

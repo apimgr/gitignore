@@ -326,10 +326,17 @@ func (s *Server) trackingCSP(r *http.Request, base string) string {
 		tlsActive = false
 	}
 	policy := cspDirectivesForCaptcha(tlsActive, base, s.contactCaptchaProviderForRequest(r))
-	if !s.trackingAllowed(r) {
-		return policy
-	}
 	directives := strings.Split(policy, "; ")
+	for _, domain := range s.configuredDomains() {
+		directives = appendCSPHost(directives, "connect-src", "https://"+domain)
+	}
+	s.learnForwardedOrigin(r)
+	for _, origin := range s.learnedCORSOrigins(time.Now()) {
+		directives = appendCSPHost(directives, "connect-src", origin)
+	}
+	if !s.trackingAllowed(r) {
+		return strings.Join(directives, "; ")
+	}
 	for _, host := range trackingProviderFor(s.currentConfig().Server.Tracking).hosts {
 		directives = appendCSPHost(directives, "script-src", host)
 		directives = appendCSPHost(directives, "connect-src", host)

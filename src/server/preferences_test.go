@@ -193,12 +193,13 @@ func TestPreferenceSyncPageRendersExportAndImportForm(t *testing.T) {
 }
 
 func TestPreferenceImportSecureCookieUsesTrustedPublicScheme(t *testing.T) {
+	t.Setenv("DOMAIN", "gitignore.example.com")
 	cfg := config.DefaultConfig()
 	cfg.Server.TrustedProxies.Additional = []string{"127.0.0.1/32"}
 	s := newTestPageServer()
 	s.config.Cfg = cfg
 	s.trustedProxies = buildTrustedProxies("127.0.0.1:8080", cfg.Server.TrustedProxies.Additional)
-	req := httptest.NewRequest(http.MethodGet, "http://gitignore.example/server/preferences/sync/import?theme=light", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://gitignore.example.com/server/preferences/sync/import?theme=light", nil)
 	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("X-Forwarded-Proto", "https")
 	recorder := httptest.NewRecorder()

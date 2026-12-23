@@ -167,7 +167,7 @@ func TestConfigManagerWatchesDropinsSecretsAndAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, body := range map[string]string{
-		filepath.Join(directory, "yaml.d", "20-app.yml"):    "server:\n  mode: development\n",
+		filepath.Join(directory, "server.d", "20-app.yml"):  "server:\n  mode: development\n",
 		filepath.Join(directory, "secrets.yml"):             "server:\n  token: secret\n",
 		filepath.Join(directory, "assets", "branding.html"): "<p>updated</p>\n",
 	} {
@@ -201,9 +201,9 @@ func TestConfigManagerIgnoresHiddenAndBackupDropins(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path := range map[string]struct{}{
-		filepath.Join(directory, "yaml.d", ".hidden.yml"):    {},
-		filepath.Join(directory, "yaml.d", "20-app.yml.bak"): {},
-		filepath.Join(directory, "yaml.d", "notes.txt"):      {},
+		filepath.Join(directory, "server.d", ".hidden.yml"):    {},
+		filepath.Join(directory, "server.d", "20-app.yml.bak"): {},
+		filepath.Join(directory, "server.d", "notes.txt"):      {},
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -222,7 +222,7 @@ func TestConfigManagerWatchesOnlyInDirectoryDropinSymlinks(t *testing.T) {
 	directory := t.TempDir()
 	configPath := filepath.Join(directory, "server.yml")
 	writeWatchedConfig(t, configPath, "server: {}\n")
-	dropinDirectory := filepath.Join(directory, "yaml.d")
+	dropinDirectory := filepath.Join(directory, "server.d")
 	if err := os.MkdirAll(dropinDirectory, 0700); err != nil {
 		t.Fatal(err)
 	}

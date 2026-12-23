@@ -11,6 +11,7 @@ variables:
   GOTELEMETRY: "off"
   GO_IMAGE: "casjaysdev/go:latest"
   GIT_DEPTH: "0"
+  INTERNAL_NAME: "gitignore"
 
 build:
   stage: build
@@ -20,9 +21,9 @@ build:
       - GOOS: [linux, darwin, windows, freebsd]
         GOARCH: [amd64, arm64]
   script:
-    - PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME"
+    - PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/$CI_PROJECT_NAMESPACE/$INTERNAL_NAME"
     - mkdir -p "$PROJECT_TMP_DIR/runs" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
-    - OUTPUT_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/$CI_PROJECT_NAME-$CI_JOB_ID-XXXXXX")"
+    - OUTPUT_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")"
     - mkdir -p "$OUTPUT_DIR/go-tmp" binaries
     - export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build" GOTMPDIR="$OUTPUT_DIR/go-tmp"
     - EXT=""
@@ -49,15 +50,17 @@ unit-test:
   stage: test
   image: "$GO_IMAGE"
   script:
-    - PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/$CI_PROJECT_NAMESPACE/$CI_PROJECT_NAME"
+    - PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/$CI_PROJECT_NAMESPACE/$INTERNAL_NAME"
     - mkdir -p "$PROJECT_TMP_DIR/runs" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
-    - TEST_TMP="$(mktemp -d "$PROJECT_TMP_DIR/runs/$CI_PROJECT_NAME-$CI_JOB_ID-XXXXXX")"
-    - trap 'case "$TEST_TMP" in "$PROJECT_TMP_DIR/runs/$CI_PROJECT_NAME-$CI_JOB_ID-"*) rm -r -- "$TEST_TMP" ;; esac' EXIT
+    - TEST_TMP="$(mktemp -d "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-XXXXXX")"
+    - trap 'case "$TEST_TMP" in "$PROJECT_TMP_DIR/runs/$INTERNAL_NAME-"*) rm -r -- "$TEST_TMP" ;; esac' EXIT
     - mkdir -p "$TEST_TMP/go-tmp"
     - export TMPDIR="$TEST_TMP"
     - export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build" GOTMPDIR="$TEST_TMP/go-tmp"
     - go test -run 'TestKeyConsistency|TestLocalesFS' ./src/common/i18n/...
-    - go test -cover -coverprofile="$TEST_TMP/coverage.out" ./...
+    - mkdir -p "$TEST_TMP/data"
+    - TMPDIR="$TEST_TMP" go test -cover ./... -args -test.gocoverdir="$TEST_TMP/data"
+    - go tool covdata textfmt -i="$TEST_TMP/data" -o="$TEST_TMP/coverage.out"
     - PCT="$(go tool cover -func="$TEST_TMP/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')"
     - test "$PCT" -ge 60
   rules:

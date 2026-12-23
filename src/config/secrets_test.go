@@ -324,7 +324,7 @@ func TestRotateEncryptionKeyUpdatesSecretsFileAndVersion(t *testing.T) {
 	secretsPath := filepath.Join(directory, "secrets.yml")
 	oldKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x16}, 32))
 	newKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x27}, 32))
-	contents := "server:\n  token: adm_kept_token\n  security:\n    encryption_key: " + oldKey + "\n    encryption_key_version: 3\n"
+	contents := "server:\n  token: adm_kept_token\nsecurity:\n  encryption_key: " + oldKey + "\n  encryption_key_version: 3\n"
 	if err := os.WriteFile(secretsPath, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestRotateEncryptionKeyUpdatesSecretsFileAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := stored["server"].(map[string]interface{})
-	security := server["security"].(map[string]interface{})
+	security := stored["security"].(map[string]interface{})
 	if security["encryption_key"] != newKey || security["encryption_key_version"] != 4 {
 		t.Fatalf("stored security secrets = %#v", security)
 	}
@@ -410,7 +410,7 @@ func TestLegacyEncryptedDNSCredentialsMigrateToSecrets(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(configData), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(secretsPath, []byte("server:\n  security:\n    encryption_key: "+key+"\n"), 0600); err != nil {
+	if err := os.WriteFile(secretsPath, []byte("security:\n  encryption_key: "+key+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFile(configPath)
@@ -439,7 +439,7 @@ func TestLegacyEncryptedDNSCredentialsMigrateToSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(backup, []byte(legacy)) {
-		t.Fatal("server.yml.bak does not preserve the legacy encrypted value")
+		t.Fatalf("server.yml.bak does not preserve the legacy encrypted value: %s", backup)
 	}
 }
 
@@ -455,7 +455,7 @@ func TestLegacyEncryptedDNSCredentialsFailurePreservesSource(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(configData), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  security:\n    encryption_key: "+key+"\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("security:\n  encryption_key: "+key+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadFile(configPath); err != nil {
@@ -483,7 +483,7 @@ func TestLegacyEncryptedDNSCredentialsFailurePreservesSource(t *testing.T) {
 func TestLegacyEncryptedDNSCredentialsInDropinMigratesToSecrets(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "server.yml")
-	areaDir := filepath.Join(dir, "yaml.d")
+	areaDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(areaDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -501,7 +501,7 @@ func TestLegacyEncryptedDNSCredentialsInDropinMigratesToSecrets(t *testing.T) {
 	if err := os.WriteFile(dropinPath, []byte(dropin), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  security:\n    encryption_key: "+key+"\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("security:\n  encryption_key: "+key+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadFile(configPath)
@@ -537,7 +537,7 @@ func TestLegacyEncryptedDNSCredentialsRejectExistingNameCollision(t *testing.T) 
 	if err := yaml.Unmarshal([]byte("server:\n  ssl:\n    letsencrypt:\n      dns_provider: cloudflare\n      credentials_encrypted: "+legacy+"\n"), &root); err != nil {
 		t.Fatal(err)
 	}
-	if err := yaml.Unmarshal([]byte("server:\n  security:\n    encryption_key: "+key+"\n  ssl:\n    letsencrypt:\n      dns_credentials:\n        CF_DNS_API_TOKEN: existing\n"), &secrets); err != nil {
+	if err := yaml.Unmarshal([]byte("security:\n  encryption_key: "+key+"\nssl:\n  letsencrypt:\n    dns_credentials:\n      CF_DNS_API_TOKEN: existing\n"), &secrets); err != nil {
 		t.Fatal(err)
 	}
 	secretValues := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -727,6 +727,86 @@ func TestLoadFileReportsConflictingDatabaseAliases(t *testing.T) {
 	}
 }
 
+func TestDNSConflictPreservesOnlyProviderAliasesAndMigratesOtherKeys(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	dropinDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropinDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	main := "server:\n  title: Migrated title\n  ssl:\n    dns01:\n      provider: cloudflare\n"
+	dropin := "server:\n  ssl:\n    letsencrypt:\n      provider: route53\n  description: Migrated description\n"
+	if err := os.WriteFile(configPath, []byte(main), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropinPath := filepath.Join(dropinDir, "20-dns.yml")
+	if err := os.WriteFile(dropinPath, []byte(dropin), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(configPath); err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	mainData, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropinData, err := os.ReadFile(dropinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mainDocument, dropinDocument yaml.Node
+	if err := yaml.Unmarshal(mainData, &mainDocument); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal(dropinData, &dropinDocument); err != nil {
+		t.Fatal(err)
+	}
+	if value := mappingConfigPath(mainDocument.Content[0], []string{"server", "ssl", "dns01", "provider"}); value == nil || value.Value != "cloudflare" {
+		t.Fatalf("main DNS provider alias moved or changed: %s", mainData)
+	}
+	if value := mappingConfigPath(dropinDocument.Content[0], []string{"server", "ssl", "letsencrypt", "provider"}); value == nil || value.Value != "route53" {
+		t.Fatalf("conflicting aliases did not remain at their source paths:\nmain=%s\ndrop-in=%s", mainData, dropinData)
+	}
+	if mappingConfigPath(mainDocument.Content[0], []string{"branding", "title"}) == nil || mappingConfigPath(dropinDocument.Content[0], []string{"branding", "description"}) == nil {
+		t.Fatalf("unrelated legacy keys did not migrate:\nmain=%s\ndrop-in=%s", mainData, dropinData)
+	}
+}
+
+func TestCanonicalDNSProviderWinsAcrossFilesAndRemovesAliases(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	dropinDir := filepath.Join(dir, "server.d")
+	if err := os.Mkdir(dropinDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte("server:\n  ssl:\n    dns01:\n      provider: cloudflare\n  title: Migrated title\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropinPath := filepath.Join(dropinDir, "20-dns.yml")
+	if err := os.WriteFile(dropinPath, []byte("ssl:\n  letsencrypt:\n    dns_provider: digitalocean\nserver:\n  ssl:\n    letsencrypt:\n      provider: route53\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(configPath); err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	for _, path := range []string{configPath, dropinPath} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "provider: cloudflare") || strings.Contains(string(data), "provider: route53") {
+			t.Fatalf("legacy provider alias remains in %s: %s", filepath.Base(path), data)
+		}
+	}
+	dropinData, err := os.ReadFile(dropinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dropinData), "dns_provider: digitalocean") {
+		t.Fatalf("canonical provider was not retained: %s", dropinData)
+	}
+}
+
 func TestLoadFileReportsMigrationFailure(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "server.yml")
@@ -753,5 +833,38 @@ func TestValidOperatorTokenRequiresExactFormat(t *testing.T) {
 		if validOperatorToken(invalid) {
 			t.Errorf("invalid operator token %q was accepted", invalid)
 		}
+	}
+}
+
+func TestSecretsRoundTripUsesCanonicalContactWebhookPaths(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "secrets.yml")
+	values := map[string]interface{}{
+		"server": map[string]interface{}{
+			"contact": map[string]interface{}{
+				"admin": map[string]interface{}{
+					"webhooks": map[string]interface{}{"url": "https://hooks.example.test", "url_secret": "hook-secret"},
+				},
+			},
+		},
+	}
+	if err := writeSecrets(path, values); err != nil {
+		t.Fatalf("writeSecrets() failed: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "contact:") || strings.Contains(string(data), "server:") {
+		t.Fatalf("secrets.yml did not use canonical contact paths: %s", data)
+	}
+	loaded, err := readSecrets(path)
+	if err != nil {
+		t.Fatalf("readSecrets() failed: %v", err)
+	}
+	admin := nestedSecretMap(nestedSecretMap(nestedSecretMap(loaded, "server"), "contact"), "admin")
+	webhooks := nestedSecretMap(admin, "webhooks")
+	if webhooks["url"] != "https://hooks.example.test" || webhooks["url_secret"] != "hook-secret" {
+		t.Fatalf("webhook secrets round trip = %#v", webhooks)
 	}
 }

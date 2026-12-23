@@ -148,8 +148,17 @@ func EnforcePrivate(configDir, dataDir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
+	legacyDropins := filepath.Join(configDir, "yaml.d")
+	currentDropins := filepath.Join(configDir, "server.d")
+	if _, err := os.Lstat(currentDropins); os.IsNotExist(err) {
+		if _, legacyErr := os.Lstat(legacyDropins); legacyErr == nil {
+			if err := os.Rename(legacyDropins, currentDropins); err != nil {
+				currentDropins = legacyDropins
+			}
+		}
+	}
 	for _, dir := range []string{
-		filepath.Join(configDir, "yaml.d"), filepath.Join(configDir, "assets"),
+		filepath.Join(configDir, "assets"),
 		filepath.Join(configDir, "ssl"), filepath.Join(configDir, "tor"),
 		filepath.Join(configDir, "i2p"), filepath.Join(dataDir, "security"),
 		filepath.Join(dataDir, "cache", "branding"),
@@ -158,6 +167,9 @@ func EnforcePrivate(configDir, dataDir string) error {
 		if err := enforcePrivateTree(dir); err != nil {
 			return err
 		}
+	}
+	if err := enforcePrivateDropinTree(currentDropins); err != nil {
+		return err
 	}
 	for _, file := range []string{filepath.Join(configDir, "server.yml"), filepath.Join(configDir, "secrets.yml")} {
 		info, err := os.Lstat(file)
@@ -173,13 +185,47 @@ func EnforcePrivate(configDir, dataDir string) error {
 		if err := enforcePrivateMode(file, info, 0600); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(file, os.O_RDWR, 0)
+		f, err := os.Open(file)
 		if err != nil {
 			return fmt.Errorf("private path %s (mode %s) is not usable", file, info.Mode())
 		}
 		_ = f.Close()
 	}
 	return nil
+}
+
+func enforcePrivateDropinTree(root string) error {
+	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("cannot inspect private configuration directory %s (mode unknown)", root)
+	}
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("cannot inspect private configuration path %s (mode unknown)", path)
+		}
+		fileInfo, err := os.Lstat(path)
+		if err != nil || fileInfo.Mode()&os.ModeSymlink != 0 || (!fileInfo.IsDir() && !fileInfo.Mode().IsRegular()) {
+			return fmt.Errorf("cannot inspect private configuration path %s (mode unknown)", path)
+		}
+		mode := os.FileMode(0600)
+		if fileInfo.IsDir() {
+			mode = 0700
+		}
+		if err := enforcePrivateMode(path, fileInfo, mode); err != nil {
+			return err
+		}
+		if !fileInfo.IsDir() {
+			file, err := os.Open(path)
+			if err != nil {
+				return fmt.Errorf("private configuration file %s (mode %s) is not readable", path, fileInfo.Mode())
+			}
+			_ = file.Close()
+		}
+		return nil
+	})
 }
 
 func enforcePrivateTree(root string) error {
@@ -229,7 +275,11 @@ func enforcePrivateMode(path string, info fs.FileInfo, mode os.FileMode) error {
 		return nil
 	}
 	if err := os.Chmod(path, mode); err != nil {
-		if !os.IsPermission(err) || info.Mode().Perm()&0077 != 0 {
+		if os.IsPermission(err) && info.Mode().Perm() == mode {
+			fmt.Fprintf(os.Stderr, "Warning: using read-only private path %s.\n", path)
+			return nil
+		}
+		if !os.IsPermission(err) || info.Mode().Perm() != mode {
 			return fmt.Errorf("cannot secure private path %s (mode %s)", path, info.Mode())
 		}
 	}

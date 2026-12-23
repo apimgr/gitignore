@@ -358,6 +358,7 @@ func TestHandleFaviconMissingReturns404(t *testing.T) {
 }
 
 func TestHandleRobotsTxtDefaultWithoutConfig(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := &Server{config: &ServerOptions{}}
 	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
 	rec := httptest.NewRecorder()

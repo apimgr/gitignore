@@ -334,7 +334,7 @@ const permissionsPolicyDefault = "accelerometer=(), ambient-light-sensor=(), bat
 // per-directive defaults. upgrade-insecure-requests is emitted only when TLS
 // is active: over plaintext it would upgrade same-origin subresource fetches
 // to https and break the page (documented deviation, matches HSTS gating).
-// {learned_origins} is omitted — the domain-learning subsystem is absent.
+// Request-specific learned origins are added by trackingCSP.
 func cspDirectives(tlsActive bool, api string) string {
 	return cspDirectivesForCaptcha(tlsActive, api, "simple")
 }

@@ -47,7 +47,8 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 script {
-                    env.PROJECT_TMP_DIR = sh(script: 'printf "%s/apimgr/gitignore" "${TMPDIR:-$HOME/.local/tmp}"', returnStdout: true).trim()
+                    env.PROJECT_TMP_DIR = sh(script: 'printf "%s/%s/%s" "${TMPDIR:-$HOME/.local/tmp}" "$PROJECT_ORG" "$INTERNAL_NAME"', returnStdout: true).trim()
+                    env.RUN_DIR = sh(script: 'mkdir -p "${PROJECT_TMP_DIR}/runs"; mktemp -d "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-XXXXXX"', returnStdout: true).trim()
                     env.GO_CACHE = "${env.PROJECT_TMP_DIR}/go/mod"
                     env.GO_BUILD = "${env.PROJECT_TMP_DIR}/go/build"
                     env.BINDIR = "${env.PROJECT_TMP_DIR}/go/bin"
@@ -80,7 +81,7 @@ pipeline {
                     env.LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
                     env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
                 }
-                sh 'mkdir -p "${BINDIR}" "${RELDIR}" "${PROJECT_TMP_DIR}/go/mod" "${PROJECT_TMP_DIR}/go/build" "${PROJECT_TMP_DIR}/runs/jenkins-${BUILD_NUMBER}/go-tmp"'
+                sh 'mkdir -p "${BINDIR}" "${RELDIR}" "${PROJECT_TMP_DIR}/go/mod" "${PROJECT_TMP_DIR}/go/build" "${RUN_DIR}/go-tmp"'
                 echo "Build type: ${BUILD_TYPE}, Version: ${VERSION}"
             }
         }
@@ -102,7 +103,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
-                        -e GOTMPDIR=${PROJECT_TMP_DIR}/runs/jenkins-${BUILD_NUMBER}/go-tmp \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
@@ -125,6 +126,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
@@ -148,6 +150,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
@@ -170,6 +173,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
@@ -193,6 +197,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
@@ -215,6 +220,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
@@ -238,6 +244,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
@@ -260,6 +267,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
@@ -291,6 +299,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
@@ -313,6 +322,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
@@ -335,6 +345,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
@@ -357,6 +368,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
@@ -379,6 +391,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
@@ -401,6 +414,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
@@ -423,6 +437,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
@@ -445,6 +460,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
@@ -470,10 +486,12 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                         -e PROJECT_ORG=${PROJECT_ORG} \
                         -e INTERNAL_NAME=${INTERNAL_NAME} \
                         casjaysdev/go:latest \
-                        sh -eu -c './tests/stylelint.sh; go vet ./...; staticcheck ./...; project_tmp_dir="$PROJECT_TMP_DIR"; mkdir -p "$project_tmp_dir/runs" "$project_tmp_dir/go/mod" "$project_tmp_dir/go/build"; test_tmp=$(mktemp -d "$project_tmp_dir/runs/${INTERNAL_NAME}-XXXXXX"); trap '\''case "$test_tmp" in "$project_tmp_dir/runs/${INTERNAL_NAME}-"*) if [ -d "$test_tmp" ]; then rm -r -- "$test_tmp"; fi ;; esac'\'' EXIT; mkdir -p "$test_tmp/go-tmp"; export TMPDIR="$test_tmp" GOMODCACHE=/usr/local/share/go/pkg/mod GOCACHE=/usr/local/share/go/cache GOTMPDIR="$test_tmp/go-tmp"; go test -run '\''TestKeyConsistency|TestLocalesFS'\'' ./src/common/i18n/...; go test -coverprofile="$test_tmp/coverage.out" ./...; coverage=$(go tool cover -func="$test_tmp/coverage.out" | grep total | sed "s/.*: \\([0-9]*\\).*/\\1/"); test "$coverage" -ge 60'
+                        sh -eu -c './tests/stylelint.sh; go vet ./...; staticcheck ./...; project_tmp_dir="$PROJECT_TMP_DIR"; mkdir -p "$project_tmp_dir/runs" "$project_tmp_dir/go/mod" "$project_tmp_dir/go/build"; test_tmp=$(mktemp -d "$project_tmp_dir/runs/${INTERNAL_NAME}-XXXXXX"); trap '\''case "$test_tmp" in "$project_tmp_dir/runs/${INTERNAL_NAME}-"*) if [ -d "$test_tmp" ]; then rm -r -- "$test_tmp"; fi ;; esac'\'' EXIT; mkdir -p "$test_tmp/go-tmp"; export TMPDIR="$test_tmp" GOMODCACHE=/usr/local/share/go/pkg/mod GOCACHE=/usr/local/share/go/cache GOTMPDIR="$test_tmp/go-tmp"; go test -run '\''TestKeyConsistency|TestLocalesFS'\'' ./src/common/i18n/...; mkdir -p "$test_tmp/data"; go test -cover ./... -args -test.gocoverdir="$test_tmp/data"; go tool covdata textfmt -i="$test_tmp/data" -o="$test_tmp/coverage.out"; coverage=$(go tool cover -func="$test_tmp/coverage.out" | grep total | sed "s/.*: \\([0-9]*\\).*/\\1/"); test "$coverage" -ge 60'
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                 '''
             }
         }
@@ -525,7 +543,7 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            run_dir=$(mktemp -d "${PROJECT_TMP_DIR}/runs/${PROJECT_NAME}-XXXXXX")
+                            run_dir=$(mktemp -d "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-XXXXXX")
                             trap 'rm -r -- "$run_dir"' EXIT
                             mkdir -p "$run_dir/go-tmp"
                             docker run --rm -v "$WORKSPACE:/app" \
@@ -536,7 +554,7 @@ pipeline {
                                 -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                                 -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                                 -e GOCACHE=/usr/local/share/go/cache \
-                                -e GOTMPDIR=${PROJECT_TMP_DIR}/runs/$(basename "$run_dir")/go-tmp \
+                                -e GOTMPDIR=${run_dir}/go-tmp \
                                 -e GOFLAGS=-buildvcs=false \
                                 casjaysdev/go:latest \
                                 govulncheck ./...
@@ -597,6 +615,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                         -e GOFLAGS=-buildvcs=false \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
@@ -642,6 +661,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                         -e GOFLAGS=-buildvcs=false \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
@@ -687,6 +707,7 @@ pipeline {
                         -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
                         -e GOMODCACHE=/usr/local/share/go/pkg/mod \
                         -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${RUN_DIR}/go-tmp \
                         -e GOFLAGS=-buildvcs=false \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
@@ -826,7 +847,19 @@ pipeline {
 
     post {
         always {
-            cleanWs()
+            node('amd64') {
+                sh '''
+                    if [ -n "${RUN_DIR:-}" ]; then
+                        case "$RUN_DIR" in
+                            "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-"*)
+                                if [ -d "$RUN_DIR" ]; then rm -r -- "$RUN_DIR"; fi
+                                ;;
+                            *) echo "refusing to remove unexpected temp path" >&2; exit 1 ;;
+                        esac
+                    fi
+                '''
+                cleanWs()
+            }
         }
     }
 }

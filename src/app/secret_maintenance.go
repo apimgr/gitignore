@@ -13,7 +13,7 @@ import (
 	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/db"
 	"github.com/apimgr/gitignore/src/pgp"
-	"github.com/apimgr/gitignore/src/service"
+	"github.com/apimgr/gitignore/src/svcmgr"
 )
 
 func handleSecretMaintenance(configPath, configDir, dataDir, logsDir string, args []string) error {
@@ -24,7 +24,7 @@ func handleSecretMaintenance(configPath, configDir, dataDir, logsDir string, arg
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
-	if !service.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
+	if !svcmgr.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
 		return errors.New("operator authorization required")
 	}
 	if _, err := readPGPConfirmation("Type CONFIRM to rotate a project secret: ", "CONFIRM"); err != nil {

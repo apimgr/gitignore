@@ -22,7 +22,7 @@ import (
 	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/db"
 	"github.com/apimgr/gitignore/src/pgp"
-	"github.com/apimgr/gitignore/src/service"
+	"github.com/apimgr/gitignore/src/svcmgr"
 	"golang.org/x/term"
 )
 
@@ -55,7 +55,7 @@ func handlePGPMaintenance(configDir, configPath, dataDir, logsDir string, args [
 	if err != nil {
 		return fmt.Errorf("%s: %w", cliText("cli.pgp.load_config_failed"), err)
 	}
-	if !service.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
+	if !svcmgr.IsElevated() && !authenticateSecurityMaintenance(cfg.Server.Token) {
 		return errors.New(cliText("cli.pgp.operator_required"))
 	}
 	if err := db.Init(dataDir); err != nil {
@@ -557,7 +557,7 @@ func submitPGPKey(ctx context.Context, endpoint, publicKey string) error {
 }
 
 func confirmPGPSensitive(cfg *config.ServerConfig, action string, requireReason bool) (string, error) {
-	if (requireReason || !service.IsElevated()) && !authenticateSecurityMaintenance(cfg.Server.Token) {
+	if (requireReason || !svcmgr.IsElevated()) && !authenticateSecurityMaintenance(cfg.Server.Token) {
 		return "", errors.New(cliText("cli.pgp.operator_confirmation_failed"))
 	}
 	if _, err := readPGPConfirmation(cliText("cli.pgp.confirm_prompt", "action", action), "CONFIRM"); err != nil {
@@ -596,7 +596,7 @@ func readPGPConfirmation(prompt, expected string) (string, error) {
 
 func enforcePGPExportRate(dir string, cfg *config.ServerConfig) error {
 	operator := "root"
-	if !service.IsElevated() {
+	if !svcmgr.IsElevated() {
 		digest := sha256.Sum256([]byte(cfg.Server.Token))
 		operator = hex.EncodeToString(digest[:8])
 	}

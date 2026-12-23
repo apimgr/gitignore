@@ -197,14 +197,36 @@ func initEmail(cfg *config.ServerConfig, configDir, dataDir string, i2pStatus fu
 // (AI.md PART 17 "Global Variables").
 func (n *emailNotifier) globals() map[string]string {
 	cfg := n.cfg
-	fqdn := cfg.Server.FQDN
+	fqdn := emailTemplateFQDN(cfg)
 	scheme := "http"
-	if cfg.Server.SSL.Enabled {
+	ports := strings.Split(strings.TrimSpace(cfg.Server.Port), ",")
+	if cfg.Server.SSL.Enabled || containsURLPort(ports, "443") {
 		scheme = "https"
+	}
+	host := fqdn
+	if ip := net.ParseIP(fqdn); ip != nil && strings.Contains(fqdn, ":") {
+		host = "[" + fqdn + "]"
+	}
+	port := ""
+	for _, candidate := range ports {
+		candidate = strings.TrimSpace(candidate)
+		if (scheme == "http" && candidate == "80") || (scheme == "https" && candidate == "443") {
+			port = candidate
+			break
+		}
+	}
+	if port == "" && len(ports) > 0 {
+		port = strings.TrimSpace(ports[0])
 	}
 	appURL := ""
 	if fqdn != "" {
-		appURL = scheme + "://" + fqdn
+		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+			port = ""
+		}
+		appURL = scheme + "://" + host
+		if port != "" {
+			appURL += ":" + port
+		}
 	}
 	appName := cfg.Server.Branding.Title
 	if appName == "" {
@@ -234,6 +256,25 @@ func (n *emailNotifier) globals() map[string]string {
 		}
 	}
 	return vars
+}
+
+func emailTemplateFQDN(cfg *config.ServerConfig) string {
+	hostname, _ := os.Hostname()
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		addresses = nil
+	}
+	fqdn, _, _ := resolveStartupFQDNFromInputs(os.Getenv("DOMAIN"), hostname, os.Getenv("HOSTNAME"), addresses, cfg.Server.Mode != "production")
+	return fqdn
+}
+
+func containsURLPort(ports []string, want string) bool {
+	for _, port := range ports {
+		if strings.TrimSpace(port) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // emit renders template and sends it to the operator recipient when the event is

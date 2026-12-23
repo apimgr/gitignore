@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"mime"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -374,29 +375,104 @@ func (s *Server) validMCPOrigin(r *http.Request) bool {
 	if ownOrigin, ok := canonicalOrigin(s.detectServerURL(r)); ok && origin == ownOrigin {
 		return true
 	}
-	if s.currentConfig() != nil {
-		for _, configured := range s.currentConfig().Server.CORS.AllowedOrigins {
-			if strings.TrimSpace(configured) == "*" {
+	if s.isLocalSelfOrigin(origin) {
+		return true
+	}
+	if s.isLearnedWildcardOrigin(origin) {
+		return true
+	}
+	if cfg := s.currentConfig(); cfg != nil && strings.TrimSpace(cfg.Web.CORS) != "" && strings.TrimSpace(cfg.Web.CORS) != "*" {
+		for _, configured := range strings.Split(cfg.Web.CORS, ",") {
+			configured = strings.TrimSpace(configured)
+			switch strings.ToLower(configured) {
+			case "", "fqdn", "remote":
 				continue
 			}
 			if explicit, ok := canonicalOrigin(configured); ok && origin == explicit {
 				return true
 			}
 		}
-	}
-	for _, domain := range strings.FieldsFunc(os.Getenv("DOMAIN"), func(value rune) bool {
-		return value == ',' || value == ';' || value == ' ' || value == '\t' || value == '\n'
-	}) {
-		candidate := domain
-		if !strings.Contains(candidate, "://") {
-			candidate = "https://" + candidate
+		if fqdn := s.detectServerURL(r); fqdn != "" {
+			if configured, ok := canonicalOrigin(fqdn); ok && origin == configured && hasCORSKeyword(cfg.Web.CORS, "fqdn") {
+				return true
+			}
 		}
+	}
+	for _, domain := range s.configuredDomains() {
+		candidate := "https://" + domain
 		if configured, ok := canonicalOrigin(candidate); ok && origin == configured {
 			return true
 		}
 	}
 	s.learnForwardedOrigin(r)
 	return s.hasLearnedOrigin(origin, time.Now())
+}
+
+func hasCORSKeyword(policy, keyword string) bool {
+	for _, value := range strings.Split(policy, ",") {
+		if strings.EqualFold(strings.TrimSpace(value), keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) isLocalSelfOrigin(origin string) bool {
+	if strings.TrimSpace(os.Getenv("DOMAIN")) != "" {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	known := host == "localhost"
+	if address := net.ParseIP(host); address != nil && address.IsLoopback() {
+		known = true
+	}
+	if hostname, err := os.Hostname(); err == nil && strings.EqualFold(host, strings.TrimSuffix(hostname, ".")) {
+		known = true
+	}
+	if hostname := strings.TrimSuffix(strings.TrimSpace(os.Getenv("HOSTNAME")), "."); hostname != "" && strings.EqualFold(host, hostname) {
+		known = true
+	}
+	if addresses, err := net.InterfaceAddrs(); err == nil {
+		for _, address := range addresses {
+			var ip net.IP
+			switch value := address.(type) {
+			case *net.IPNet:
+				ip = value.IP
+			case *net.IPAddr:
+				ip = value.IP
+			}
+			if ip != nil && strings.EqualFold(host, ip.String()) {
+				known = true
+				break
+			}
+		}
+	}
+	if !known {
+		return false
+	}
+	cfg := s.currentConfig()
+	if cfg == nil || strings.TrimSpace(cfg.Server.Port) == "" {
+		return false
+	}
+	for _, listenPort := range strings.Split(cfg.Server.Port, ",") {
+		listenPort = strings.TrimSpace(listenPort)
+		proto := "http"
+		if listenPort == "443" || cfg.Server.SSL.Enabled {
+			proto = "https"
+		}
+		urlHost := host
+		if strings.Contains(urlHost, ":") {
+			urlHost = "[" + urlHost + "]"
+		}
+		if candidate, ok := canonicalOrigin(buildURL(proto, urlHost, listenPort)); ok && candidate == origin {
+			return true
+		}
+	}
+	return false
 }
 
 func translatedMCPError(r *http.Request, code int, key string, args ...interface{}) map[string]interface{} {

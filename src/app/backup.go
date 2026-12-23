@@ -112,7 +112,7 @@ func collectBackupSources(configDir, dataDir string) ([]backupSource, error) {
 	add("secrets.yml", filepath.Join(configDir, "secrets.yml"))
 	add("db/server.db", filepath.Join(dataDir, "db", "server.db"))
 
-	for _, sub := range []string{"yaml.d", "assets", "template", "theme", "security"} {
+	for _, sub := range []string{"server.d", "assets", "template", "theme", "security"} {
 		root := filepath.Join(configDir, sub)
 		if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
 			continue

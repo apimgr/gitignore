@@ -10,7 +10,7 @@ Configured webhooks receive summary fields only; submitted contact details and r
 
 ## Security and health endpoints
 
-During critical database or runtime-directory failures, the server stays available in read-only maintenance mode. Health endpoints return HTTP `503` with safe maintenance and retry metadata; write requests return the canonical `MAINTENANCE` response with HTTP `503`. Read-only catalog requests, GraphQL queries, and MCP requests remain available. Recovery retries every `server.maintenance.self_healing.retry_interval` (default `30s`); `max_attempts: 0` means unlimited retries. After a positive limit is exhausted, the server stays read-only until restarted after the cause is fixed. See [Server Operations](SERVER.md#health-and-discovery).
+During critical database or runtime-directory failures, the server stays available in read-only maintenance mode. Health endpoints return HTTP `503` with safe maintenance and retry metadata; write requests return the canonical `MAINTENANCE` response with HTTP `503`. Read-only catalog requests, GraphQL queries, and MCP requests remain available. Recovery retries every `maintenance.self_healing.retry_interval` (default `30s`); `max_attempts: 0` means unlimited retries. After a positive limit is exhausted, the server stays read-only until restarted after the cause is fixed. See [Server Operations](SERVER.md#health-and-discovery).
 
 | Endpoint | Purpose |
 |---|---|
@@ -41,7 +41,7 @@ During critical database or runtime-directory failures, the server stays availab
 
 Repository-source vulnerabilities should be reported through [GitHub private vulnerability reporting](https://github.com/apimgr/gitignore/security/advisories/new), as described in [.github/SECURITY.md](https://github.com/apimgr/gitignore/blob/main/.github/SECURITY.md). A deployed-instance vulnerability can be reported through the security form linked from `/server/security` and `security.txt`. Do not file vulnerability details in a public issue.
 
-The security form is enabled by `server.pages.contact.enabled`. It requires the rotating `security_id`, which is valid for the current and previous 48-hour period. The form asks for impact, reproduction steps, severity, and disclosure preferences. Report bodies are encrypted with the project PGP key when available, otherwise with AES-256-GCM using the generated at-rest key. Researcher contact details and any submitted public key are stored separately under AES-256-GCM. Report content is not included in logs or the public status page. The researcher receives a tracking ID and an emailed status token that permits one status-page access per day; access expires 30 days after the report closes. Operators manage report metadata through the `--maintenance security` commands; there is no admin web interface or route for reading report contents.
+The security form is enabled by `page.contact.enabled`. It requires the rotating `security_id`, which is valid for the current and previous 48-hour period. The form asks for impact, reproduction steps, severity, and disclosure preferences. Report bodies are encrypted with the project PGP key when available, otherwise with AES-256-GCM using the generated at-rest key. Researcher contact details and any submitted public key are stored separately under AES-256-GCM. Report content is not included in logs or the public status page. The researcher receives a tracking ID and an emailed status token that permits one status-page access per day; access expires 30 days after the report closes. Operators manage report metadata through the `--maintenance security` commands; there is no admin web interface or route for reading report contents.
 
 Operators rotate `installation_secret` or the AES at-rest key with `--maintenance secret rotate installation_secret` or `--maintenance secret rotate encryption_key`. Both commands require the configured operator token or root privileges and require typing `CONFIRM`. Installation-secret rotation re-encrypts the PGP private key and validates in-flight HMACs with the previous secret for seven days. Encryption-key rotation re-encrypts owner-token copies and AES-encrypted report bodies and contacts; PGP-encrypted report bodies are untouched. The previous AES key remains wrapped by the new key for 30 days. Startup resumes interrupted encryption and PGP re-encryption, and daily security cleanup removes expired previous-key material. Secret values are never written to logs.
 
@@ -65,16 +65,16 @@ The request-flood detector counts requests by client and route class over a slid
 
 ## Debug and profiling endpoints
 
-The `/debug/*` routes exist only when the independent debug flag is enabled; every endpoint requires `server.token` as an `Authorization: Bearer …` credential, including pprof and expvar. `--mode debug` and `MODE=debug` default the flag on, while explicit `--debug=false` or `DEBUG=false` disables the routes. The pprof command-line endpoint and expvar `cmdline` value expose only the binary name, never process arguments. `server.debug.pprof` and `server.debug.runtime_endpoints` can independently disable their endpoint groups.
+The `/debug/*` routes exist only when the independent debug flag is enabled; every endpoint requires `server.token` as an `Authorization: Bearer …` credential, including pprof and expvar. `--mode debug` and `MODE=debug` default the flag on, while explicit `--debug=false` or `DEBUG=false` disables the routes. The pprof command-line endpoint and expvar `cmdline` value expose only the binary name, never process arguments. `debug.pprof` and `debug.runtime_endpoints` can independently disable their endpoint groups.
 
 Debug request logs redact sensitive query/header names and structured JSON/form body fields. Unsupported body content types are omitted. SQL literals are redacted and bound argument values are never logged; cache logs use bounded operation labels rather than client keys.
 
 ## Deployment protections
 
 - Use HTTPS on untrusted networks. Configure built-in TLS or terminate TLS at a trusted reverse proxy.
-- Set `server.trusted_proxies.additional` to the actual proxy addresses or CIDRs before trusting forwarded headers.
+- Set `proxy.trusted` to the actual proxy addresses or CIDRs before trusting forwarded headers.
 - Keep debug and profiling routes disabled in production. They are enabled only by the explicit debug setting, not by development mode alone.
-- Metrics are internal monitoring endpoints and require a per-service bearer token by default. Root aliases use `server.metrics.root.enabled` (enabled by default); keep them behind a firewall or trusted monitoring network. Tokens live in `secrets.yml` as `server.metrics.auth.tokens.prometheus`, `.grafana`, and `.loki`.
+- Metrics are internal monitoring endpoints and require a per-service bearer token by default. Root aliases use `metrics.root.enabled` (enabled by default); keep them behind a firewall or trusted monitoring network. Tokens live in `secrets.yml` as `metrics.prometheus.token`, `metrics.grafana.token`, `metrics.loki.token.pull`, and `metrics.loki.token.push`.
 - Review rate-limit and security settings, keep the binary current, and protect configuration, database, logs, and backup paths.
 - GeoIP is a risk signal and does not replace other security controls; lookup failures fail open.
 

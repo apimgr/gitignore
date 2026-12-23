@@ -91,7 +91,7 @@ func TestCollectBackupSources(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), []byte("server: {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		for _, sub := range []string{"yaml.d", "assets", "security"} {
+		for _, sub := range []string{"server.d", "assets", "security"} {
 			dir := filepath.Join(configDir, sub)
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
@@ -124,7 +124,7 @@ func TestCollectBackupSources(t *testing.T) {
 			"server.yml":           false,
 			"secrets.yml":          false,
 			"db/server.db":         false,
-			"yaml.d/example.txt":   false,
+			"server.d/example.txt": false,
 			"assets/example.txt":   false,
 			"security/example.txt": false,
 			"template/custom.html": false,

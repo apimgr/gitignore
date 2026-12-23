@@ -27,6 +27,7 @@ import (
 	"github.com/apimgr/gitignore/src/common/banner"
 	"github.com/apimgr/gitignore/src/common/i18n"
 	commonlogging "github.com/apimgr/gitignore/src/common/logging"
+	"github.com/apimgr/gitignore/src/common/urlutil"
 	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/cve"
 	"github.com/apimgr/gitignore/src/db"
@@ -36,7 +37,8 @@ import (
 	apppath "github.com/apimgr/gitignore/src/path"
 	"github.com/apimgr/gitignore/src/scheduler"
 	"github.com/apimgr/gitignore/src/server"
-	"github.com/apimgr/gitignore/src/service"
+	signalmgr "github.com/apimgr/gitignore/src/signal"
+	"github.com/apimgr/gitignore/src/svcmgr"
 	"github.com/apimgr/gitignore/src/template"
 	"github.com/apimgr/gitignore/src/tor"
 )
@@ -66,7 +68,7 @@ func cliText(key string, values ...interface{}) string {
 
 func setOutputLanguage(flagLanguage, configLanguage string) {
 	outputLanguage = i18n.ResolveCLILang(flagLanguage, configLanguage)
-	service.SetLanguage(outputLanguage)
+	svcmgr.SetLanguage(outputLanguage)
 	config.SetLanguage(outputLanguage)
 }
 
@@ -390,7 +392,7 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 
 	if os.Geteuid() == 0 {
 		if listener == nil {
-			if err := service.EnsureSystemUser(dataDir); err != nil {
+			if err := svcmgr.EnsureSystemUser(dataDir); err != nil {
 				log.Printf("failed to prepare the service account: %v", err)
 				requestExit(exUnavailable)
 			}
@@ -603,7 +605,7 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 		httpsPort, _ = strconv.Atoi(strings.TrimSpace(portParts[1]))
 	}
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 && (portNum < 1024 || httpsPort > 0 && httpsPort < 1024) {
-		if method := service.DetectEscalation(); method != service.EscalateNone && confirmPortEscalation(*forceFlag) {
+		if method := svcmgr.DetectEscalation(); method != svcmgr.EscalateNone && confirmPortEscalation(*forceFlag) {
 			executable, err := os.Executable()
 			if err == nil {
 				args := append([]string{executable}, os.Args[1:]...)
@@ -625,7 +627,7 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 				if cfg.Server.Mode != "" {
 					args = append(args, "--mode", cfg.Server.Mode)
 				}
-				if err := service.ExecElevated(method, args); err != nil {
+				if err := svcmgr.ExecElevated(method, args); err != nil {
 					log.Printf("privilege escalation failed")
 					requestExit(exUnavailable)
 				} else {
@@ -683,9 +685,9 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 	// Platform-dependent subscription (AI.md PART 8): SIGTERM/SIGINT/SIGQUIT and
 	// SIGRTMIN+3 shut down gracefully, SIGUSR1 reopens logs, SIGUSR2 dumps
 	// status, and SIGHUP is explicitly ignored (config auto-reloads via the file
-	// watcher). See signal_unix.go / signal_windows.go.
+	// watcher). See src/signal for platform-specific subscriptions and mapping.
 	sigChan := make(chan os.Signal, 1)
-	notifyShutdownSignals(sigChan)
+	signalmgr.NotifyShutdownSignals(sigChan)
 	shutdownWait := make(chan struct{})
 	defer close(shutdownWait)
 	go func() {
@@ -927,14 +929,14 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 		maintenanceObserver("server.maintenance_entered", snapshot)
 	}
 	errChan := make(chan error, 1)
-	windowsService, serviceDetectionErr := service.IsWindowsService()
+	windowsService, serviceDetectionErr := svcmgr.IsWindowsService()
 	if serviceDetectionErr != nil {
 		log.Printf("Windows service detection failed")
 		requestExit(exUnavailable)
 	}
 	if windowsService {
 		go func() {
-			handled, serviceErr := service.RunAsWindowsService(func(ctx context.Context, ready func()) error {
+			handled, serviceErr := svcmgr.RunAsWindowsService(func(ctx context.Context, ready func()) error {
 				windowsServiceReady = ready
 				go func() {
 					<-ctx.Done()
@@ -985,7 +987,7 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
-		fqdn := resolveStartupFQDN()
+		fqdn := resolveStartupFQDN(devMode)
 		if fqdn == "" {
 			log.Printf("WARN startup FQDN could not be resolved; omitting public URL from banner")
 		}
@@ -1328,11 +1330,11 @@ func runApplication(ctx context.Context, cfg *config.ServerConfig, listener net.
 			_ = closeApplicationLogs()
 			return err
 		case sig := <-sigChan:
-			switch classifySignal(sig) {
-			case sigActionReopenLogs:
+			switch signalmgr.ClassifySignal(sig) {
+			case signalmgr.ActionReopenLogs:
 				log.Println(cliText("cli.received_sigusr1"))
 				reopenLogs()
-			case sigActionStatusDump:
+			case signalmgr.ActionStatusDump:
 				log.Println(cliText("cli.received_sigusr2"))
 				dumpStatus()
 			default:
@@ -1615,19 +1617,40 @@ func startupURLs(fqdn, portPair string, tlsEnabled bool) []string {
 	return urls
 }
 
-func resolveStartupFQDN() string {
-	if domain := firstDomain(os.Getenv("DOMAIN")); domain != "" {
-		return domain
+func resolveStartupFQDN(development bool) string {
+	hostname, hostnameErr := os.Hostname()
+	addresses, addressErr := net.InterfaceAddrs()
+	if addressErr != nil {
+		addresses = nil
 	}
-	if hostname, err := os.Hostname(); err == nil && usableConfiguredHost(hostname) {
-		return hostname
+	fqdn, invalid, changed := resolveStartupFQDNFromInputs(os.Getenv("DOMAIN"), hostname, os.Getenv("HOSTNAME"), addresses, development)
+	for _, entry := range changed {
+		log.Printf("INFO normalized DOMAIN entry %s", entry)
 	}
-	if hostname := strings.TrimSpace(os.Getenv("HOSTNAME")); usableConfiguredHost(hostname) {
-		return hostname
+	if hostnameErr != nil && strings.TrimSpace(hostname) != "" {
+		invalid = append(invalid, hostname)
 	}
-	addresses, err := net.InterfaceAddrs()
-	if err != nil {
-		return ""
+	if len(invalid) > 0 {
+		log.Printf("WARN ignored %d invalid DOMAIN or HOSTNAME value(s) during FQDN detection", len(invalid))
+	}
+	return fqdn
+}
+
+func resolveStartupFQDNFromInputs(domain, hostname, hostEnv string, addresses []net.Addr, development bool) (string, []string, []string) {
+	domains, invalid, changed := urlutil.NormalizeDomainEntries(domain, development)
+	for _, candidate := range domains {
+		if candidate != "localhost" {
+			return candidate, invalid, changed
+		}
+	}
+	for _, candidate := range []string{hostname, hostEnv} {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		if valid, ok := urlutil.NormalizeHostName(candidate, development); ok && valid != "localhost" {
+			return valid, invalid, changed
+		}
+		invalid = append(invalid, strings.TrimSpace(candidate))
 	}
 	var ipv6, ipv4 string
 	for _, address := range addresses {
@@ -1647,29 +1670,9 @@ func resolveStartupFQDN() string {
 		}
 	}
 	if ipv6 != "" {
-		return ipv6
+		return ipv6, invalid, changed
 	}
-	return ipv4
-}
-
-func firstDomain(domains string) string {
-	for _, domain := range strings.Split(domains, ",") {
-		if value := strings.TrimSpace(domain); usableConfiguredHost(value) {
-			return value
-		}
-	}
-	return ""
-}
-
-func usableConfiguredHost(host string) bool {
-	host = strings.TrimSpace(host)
-	if host == "" || strings.EqualFold(host, "localhost") {
-		return false
-	}
-	if address, err := netip.ParseAddr(host); err == nil {
-		return !address.IsLoopback() && !address.IsUnspecified() && !address.IsMulticast()
-	}
-	return true
+	return ipv4, invalid, changed
 }
 
 func overlayURL(address string) string {
@@ -1715,29 +1718,29 @@ func checkHealth(port string, baseURLs ...string) error {
 func handleServiceCommand(cmd, configDir string, force bool) {
 	switch cmd {
 	case "start":
-		if err := service.Start(); err != nil {
+		if err := svcmgr.Start(); err != nil {
 			log.Printf("%s", cliText("cli.main.start_service_failed", "error", err))
 			requestExit(exOSErr)
 		}
 	case "stop":
-		if err := service.Stop(); err != nil {
+		if err := svcmgr.Stop(); err != nil {
 			log.Printf("%s", cliText("cli.main.stop_service_failed", "error", err))
 			requestExit(exOSErr)
 		}
 	case "restart":
-		if err := service.Restart(); err != nil {
+		if err := svcmgr.Restart(); err != nil {
 			log.Printf("%s", cliText("cli.main.restart_service_failed", "error", err))
 			requestExit(exOSErr)
 		}
 	case "reload":
-		if err := service.Reload(); err != nil {
+		if err := svcmgr.Reload(); err != nil {
 			log.Printf("%s", cliText("cli.main.reload_service_failed", "error", err))
 			requestExit(exOSErr)
 		}
 	case "--install":
 		installService()
 	case "--uninstall":
-		if err := service.Uninstall(force); err != nil {
+		if err := svcmgr.Uninstall(force); err != nil {
 			log.Printf("%s", cliText("cli.main.uninstall_service_failed", "error", err))
 			requestExit(exOSErr)
 		}
@@ -1780,20 +1783,20 @@ func confirmPortEscalation(assumeYes bool) bool {
 // re-executing this same command line under escalation; else fall back
 // to a user-level service install; else print an informative error.
 func installService() {
-	if service.IsElevated() {
-		if err := service.Install(); err != nil {
+	if svcmgr.IsElevated() {
+		if err := svcmgr.Install(); err != nil {
 			log.Printf("%s", cliText("cli.main.install_service_failed", "error", err))
 			requestExit(exCantCreat)
 		}
 		return
 	}
 
-	if method := service.DetectEscalation(); method != service.EscalateNone {
+	if method := svcmgr.DetectEscalation(); method != svcmgr.EscalateNone {
 		exePath, err := os.Executable()
 		if err == nil {
 			fmt.Println(cliText("cli.main.install_service_escalation", "method", method))
 			args := append([]string{exePath}, os.Args[1:]...)
-			if err := service.ExecElevated(method, args); err != nil {
+			if err := svcmgr.ExecElevated(method, args); err != nil {
 				log.Printf("%s", cliText("cli.main.install_service_via_failed", "method", method, "error", err))
 				requestExit(exOSErr)
 			}
@@ -1803,7 +1806,7 @@ func installService() {
 
 	fmt.Println(cliText("cli.main.no_privilege_escalation"))
 	fmt.Println(cliText("cli.main.user_service_fallback"))
-	if err := service.InstallUser(); err != nil {
+	if err := svcmgr.InstallUser(); err != nil {
 		fmt.Fprintln(os.Stderr, cliText("cli.main.install_user_service_failed", "error", err))
 		fmt.Fprintln(os.Stderr, cliText("cli.main.install_service_retry"))
 		requestExit(exCantCreat)
@@ -1997,7 +2000,7 @@ func latestBackupFile(directory string) (string, error) {
 }
 
 func serviceStatus() {
-	installed, running, enabled, pid := service.Status()
+	installed, running, enabled, pid := svcmgr.Status()
 
 	installedStr := cliText("cli.main.service_not_installed")
 	if installed {
@@ -2024,7 +2027,7 @@ func serviceStatus() {
 }
 
 func serviceDisable() {
-	if err := service.Disable(); err != nil {
+	if err := svcmgr.Disable(); err != nil {
 		log.Printf("%s", cliText("cli.main.service_disable_failed", "error", err))
 	}
 }

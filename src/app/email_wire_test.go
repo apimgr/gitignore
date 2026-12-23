@@ -9,10 +9,12 @@ import (
 )
 
 func TestEmailNotifierGlobalsAndDisabledEmission(t *testing.T) {
+	t.Setenv("DOMAIN", "gitignore.example.com")
 	cfg := config.DefaultConfig()
 	cfg.Server.Branding.Title = "GitIgnore Test"
-	cfg.Server.FQDN = "gitignore.example"
+	cfg.Server.FQDN = "stored.example.net"
 	cfg.Server.SSL.Enabled = true
+	cfg.Server.Port = "443"
 	cfg.Server.Notifications.Email.ReplyTo = "ops@example.test"
 	n := &emailNotifier{
 		cfg:     cfg,
@@ -23,8 +25,8 @@ func TestEmailNotifierGlobalsAndDisabledEmission(t *testing.T) {
 	}
 	values := n.globals()
 	for key, want := range map[string]string{
-		"app_name": "GitIgnore Test", "app_url": "https://gitignore.example",
-		"fqdn": "gitignore.example", "i2p_url": "http://site.b32.i2p",
+		"app_name": "GitIgnore Test", "app_url": "https://gitignore.example.com",
+		"fqdn": "gitignore.example.com", "i2p_url": "http://site.b32.i2p",
 		"i2p_address": "site.b32.i2p", "notification_reply_to": "ops@example.test",
 	} {
 		if values[key] != want {

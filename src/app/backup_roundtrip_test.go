@@ -112,10 +112,10 @@ func TestVerifyIncrementalBackupRequiresValidBase(t *testing.T) {
 
 func TestRunRestoreHonorsMaintenanceDropInLimits(t *testing.T) {
 	configDir, dataDir, backupDir := t.TempDir(), t.TempDir(), t.TempDir()
-	if err := os.MkdirAll(filepath.Join(configDir, "yaml.d"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(configDir, "server.d"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "yaml.d", "maintenance.yml"), []byte("server:\n  restore:\n    max_archive_size: '1'\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "server.d", "maintenance.yml"), []byte("server:\n  restore:\n    max_archive_size: '1'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	archive, err := buildBackupArchiveAt(nil, false, time.Now().UTC(), "full", "", "", nil, "sqlite")
@@ -302,7 +302,7 @@ func TestScheduledIncrementalBackupRestoresChangesAndDeletions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(server), `port: "9090"`) {
+	if !strings.Contains(string(server), `port: "9090"`) && !strings.Contains(string(server), "port: 9090") {
 		t.Fatalf("restored server.yml does not preserve port: %q", server)
 	}
 	if _, err := os.Stat(filepath.Join(restoreConfig, "assets", "old.txt")); !os.IsNotExist(err) {

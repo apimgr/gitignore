@@ -27,8 +27,8 @@ PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/$
 mkdir -p "$PROJECT_TMP_DIR/runs"
 TEST_TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 chmod 700 "$TEST_TEMP_DIR"
-BUILD_DIR="$TEST_TEMP_DIR/binaries"
-CONTAINER_TEMP_DIR="/tmp/${PROJECT_ORG}/$(basename "$TEST_TEMP_DIR")/runtime"
+BUILD_DIR="$PROJECT_TMP_DIR/go/bin"
+CONTAINER_TEMP_DIR="/tmp/$(basename "$TEST_TEMP_DIR")/runtime"
 CONTAINER_NAMES=()
 cleanup() {
   status=$?

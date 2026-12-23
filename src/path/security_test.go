@@ -78,7 +78,7 @@ func TestEnforcePrivateFixesPrivateTreeModes(t *testing.T) {
 	configDir := filepath.Join(t.TempDir(), "config")
 	dataDir := filepath.Join(t.TempDir(), "data")
 	files := []string{
-		filepath.Join(configDir, "yaml.d", "nested", "site.yml"), filepath.Join(configDir, "assets", "secret.txt"),
+		filepath.Join(configDir, "server.d", "nested", "site.yml"), filepath.Join(configDir, "assets", "secret.txt"),
 		filepath.Join(configDir, "ssl", "key.pem"), filepath.Join(configDir, "tor", "site", "hostname"),
 		filepath.Join(configDir, "i2p", "key.dat"), filepath.Join(dataDir, "security", "geoip", "database.mmdb"),
 		filepath.Join(dataDir, "tor", "site", "hostname"), filepath.Join(configDir, "server.yml"),
@@ -105,7 +105,7 @@ func TestEnforcePrivateFixesPrivateTreeModes(t *testing.T) {
 		}
 	}
 	dirs := []string{
-		filepath.Join(configDir, "yaml.d"), filepath.Join(configDir, "yaml.d", "nested"),
+		filepath.Join(configDir, "server.d"), filepath.Join(configDir, "server.d", "nested"),
 		filepath.Join(configDir, "assets"), filepath.Join(configDir, "ssl"), filepath.Join(configDir, "tor"),
 		filepath.Join(configDir, "tor", "site"), filepath.Join(configDir, "i2p"), filepath.Join(dataDir, "security"),
 		filepath.Join(dataDir, "security", "geoip"), filepath.Join(dataDir, "tor"), filepath.Join(dataDir, "tor", "site"),

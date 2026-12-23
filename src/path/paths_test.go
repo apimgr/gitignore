@@ -256,7 +256,7 @@ func TestPathManagerGetBackupDir(t *testing.T) {
 }
 
 // isPrivileged must agree with the underlying platform elevation check,
-// mirroring TestIsElevatedMatchesEuidOnUnix in the service package.
+// mirroring TestIsElevatedMatchesEuidOnUnix in the svcmgr package.
 func TestIsPrivileged(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("euid check not applicable on windows")

@@ -52,10 +52,10 @@ PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/$
 mkdir -p "$PROJECT_TMP_DIR/runs"
 TEST_TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 chmod 700 "$TEST_TEMP_DIR"
-BUILD_DIR="$TEST_TEMP_DIR/binaries"
-RELEASE_DIR="$TEST_TEMP_DIR/releases"
+BUILD_DIR="$PROJECT_TMP_DIR/go/bin"
 CONTAINER_NAME=""
 BUILD_CONTAINER_NAME=""
+RUN_DIRS=()
 
 cleanup() {
   result=$?
@@ -66,8 +66,13 @@ cleanup() {
     timeout 60 incus delete "$CONTAINER_NAME" --force 2>/dev/null || true
   fi
   if [ -d "$TEST_TEMP_DIR" ]; then
-    python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$TEST_TEMP_DIR"
+    rm -r -- "$TEST_TEMP_DIR"
   fi
+  for run_dir in "${RUN_DIRS[@]}"; do
+    if [ -d "$run_dir" ]; then
+      rm -r -- "$run_dir"
+    fi
+  done
   return "$result"
 }
 trap cleanup EXIT INT TERM
@@ -94,7 +99,7 @@ if [ -r "$PROJECT_DIR/site.txt" ]; then
 else
   OFFICIAL_SITE="${OFFICIAL_SITE:-}"
 fi
-mkdir -p "$GO_CACHE" "$GO_BUILD" "$BUILD_DIR" "$RELEASE_DIR"
+mkdir -p "$GO_CACHE" "$GO_BUILD" "$BUILD_DIR"
 BUILD_CONTAINER_NAME="${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d '[:space:]')"
 # Guest-side variable expansion inside the one build phase is intentional.
 # shellcheck disable=SC2016
@@ -242,7 +247,7 @@ wait_for_health() {
 
 wait_for_health
 echo "=== [$INIT] Enable debug routes for operator-token tests ==="
-debug_dropin="/etc/${PROJECT_ORG}/${INTERNAL_NAME}/yaml.d/50-test-debug.yml"
+debug_dropin="/etc/${PROJECT_ORG}/${INTERNAL_NAME}/server.d/50-test-debug.yml"
 mkdir -p "$(dirname "$debug_dropin")"
 printf 'server:\n  mode: debug\n' > "$debug_dropin"
 chown "$INTERNAL_NAME:$INTERNAL_NAME" "$debug_dropin"
@@ -278,6 +283,7 @@ echo "=== [$INIT] API and client smoke checks ==="
 TEST_TMP_PARENT="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
 mkdir -p "$TEST_TMP_PARENT"
 TEST_TMP=$(mktemp -d "$TEST_TMP_PARENT/${INTERNAL_NAME}-XXXXXX")
+RUN_DIRS+=("$TEST_TMP")
 curl -q -fsS -H 'Accept: application/json' "$BASE_URL/api/${API_VERSION}/list" | jq -e 'length > 0' >/dev/null
 curl -q -fsS "$BASE_URL/api/${API_VERSION}/templates/go" | grep 'Go' >/dev/null
 curl -q -fsS "$BASE_URL/api/${API_VERSION}/server/swagger" | jq -e '.openapi' >/dev/null
@@ -356,10 +362,10 @@ else
     echo "SKIP: Tor bootstrap unavailable (status $tor_status)"
 fi
 
-mkdir -p "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/yaml.d"
-printf 'server:\n  i2p:\n    enabled: true\n' > "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/yaml.d/50-i2p.yml"
-chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/yaml.d/50-i2p.yml"
-chmod 0600 "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/yaml.d/50-i2p.yml"
+mkdir -p "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/server.d"
+printf 'server:\n  i2p:\n    enabled: true\n' > "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/server.d/50-i2p.yml"
+chown "${INTERNAL_NAME}:${INTERNAL_NAME}" "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/server.d/50-i2p.yml"
+chmod 0600 "/etc/${PROJECT_ORG}/${INTERNAL_NAME}/server.d/50-i2p.yml"
 "$PROJECT_NAME" --service restart
 wait_for_health
 health=$(curl -q -fsS -H 'Accept: application/json' "$BASE_URL/api/${API_VERSION}/server/healthz")

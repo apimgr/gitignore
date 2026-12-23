@@ -12,7 +12,7 @@ import (
 	"github.com/apimgr/gitignore/src/common/audit"
 	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/scheduler"
-	"github.com/apimgr/gitignore/src/service"
+	"github.com/apimgr/gitignore/src/svcmgr"
 	"github.com/apimgr/gitignore/src/updater"
 )
 
@@ -156,8 +156,8 @@ func updateCheckHandler(cfg *config.ServerConfig, dataDir, logsDir string, runti
 		_ = os.Remove(failedUpdateVersionPath(dataDir))
 		recordUpdateAudit(logsDir, "update.staged", rel.TagName, "success")
 		emitUpdateStaged(rel.TagName)
-		manager := service.DetectServiceManager()
-		if manager == service.ServiceOpenRC || manager == service.ServiceSysVinit {
+		manager := svcmgr.DetectServiceManager()
+		if manager == svcmgr.ServiceOpenRC || manager == svcmgr.ServiceSysVinit {
 			log.Printf("update_check: %s staged; restart the service to apply it", rel.TagName)
 			return nil
 		}

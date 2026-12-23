@@ -18,6 +18,7 @@ alwaysApply: false
 ## Key rules summary
 
 - Run tests in the specified isolation; maintain ReadTheDocs content and the complete locale/accessibility requirements in AI.md.
+- Keep all runtime, build, and test artifacts under `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`, with per-run outputs under `runs/`; never use the checkout or generic `$HOME/go`/`$HOME/.cache/go-build` for project artifacts.
 - Treat `AI.md` as the complete contract; use these notes only as a quick index.
 - Check the named PARTs before changing related code, configuration, tests, or documentation.
 

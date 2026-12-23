@@ -32,6 +32,8 @@ For complete details, see `AI.md` PART 2, PART 3, PART 4.
 
 **Always:** Validate config at load boundaries, document supported settings, apply the defined precedence, and preserve safe defaults and mode-specific behavior.
 
+**Canonical storage:** Use `server.yml`, ordered `server.d/*.yml` overrides and `secrets.yml`. Keep top-level config sections canonical; `server` contains process identity/listener settings only. Migrate old `yaml.d/` once and migrate legacy keys in place with a `.bak`.
+
 For complete details, see `AI.md` PART 5, PART 6, PART 12.
 
 ## Binary Rules (PART 7, 8, 32)
@@ -131,5 +133,7 @@ For complete details, see `AI.md` PART 27.
 **Never:** Never use the source checkout for runtime/test data, run tests that alter system state directly on the local platform, or claim verification without actual output.
 
 **Always:** Run the prescribed test, lint, browser/layout, docs and i18n checks; document current shipped behavior and keep translation keys/placeholders synchronized.
+
+**Artifact locations:** Keep runtime, build, and test artifacts under `${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/`, with per-run outputs under `runs/`. Never use the checkout or generic `$HOME/go`/`$HOME/.cache/go-build` for project artifacts.
 
 For complete details, see `AI.md` PART 28, PART 29, PART 30.

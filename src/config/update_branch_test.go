@@ -52,12 +52,12 @@ func TestLoadNormalizesUpdateBranchAliases(t *testing.T) {
 	if cfg.Server.Update.Branch != "devel" {
 		t.Fatalf("loaded update branch = %q, want devel", cfg.Server.Update.Branch)
 	}
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(path), "yaml.d", "maintenance.yml"))
+	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("maintenance area was not created: %v", err)
+		t.Fatalf("server.yml was not updated: %v", err)
 	}
 	if !strings.Contains(string(data), "branch: devel") {
-		t.Fatalf("normalized branch was not written to maintenance area: %s", data)
+		t.Fatalf("normalized branch was not written to its source file: %s", data)
 	}
 }
 

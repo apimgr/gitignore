@@ -121,38 +121,12 @@ func (s *Server) autodiscoverURLs(r *http.Request) []string {
 		seen[origin] = true
 		urls = append(urls, origin)
 	}
-	if r != nil {
-		host := r.Host
-		scheme := "http"
-		if r.TLS != nil {
-			scheme = "https"
-		}
-		if s.isTrustedPeer(r.RemoteAddr) {
-			if forwardedHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); forwardedHost != "" {
-				host = forwardedHost
-			}
-			if forwardedProto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); forwardedProto == "http" || forwardedProto == "https" {
-				scheme = forwardedProto
-			}
-		}
-		add(scheme + "://" + host)
+	if detected := s.detectServerURL(r); detected != "" {
+		add(detected)
 	}
 	configured := make([]string, 0)
-	for _, domain := range strings.FieldsFunc(os.Getenv("DOMAIN"), func(value rune) bool {
-		return value == ',' || value == ';' || value == ' ' || value == '\t' || value == '\n'
-	}) {
-		candidate := strings.TrimSpace(domain)
-		if candidate != "" && !strings.Contains(candidate, "://") {
-			candidate = "https://" + candidate
-		}
-		configured = append(configured, candidate)
-	}
-	if cfg := s.currentConfig(); cfg != nil && strings.TrimSpace(cfg.Server.FQDN) != "" {
-		candidate := strings.TrimSpace(cfg.Server.FQDN)
-		if !strings.Contains(candidate, "://") {
-			candidate = "https://" + candidate
-		}
-		configured = append(configured, candidate)
+	for _, domain := range s.configuredDomains() {
+		configured = append(configured, "https://"+domain)
 	}
 	sort.Strings(configured)
 	for _, origin := range configured {

@@ -51,7 +51,7 @@ type ConfigManager struct {
 }
 
 // ConfigManagerOptions supplies the configuration loader and apply callback.
-// The loader must merge server.yml, yaml.d, and secrets.yml. The apply callback
+// The loader must merge server.yml, server.d, and secrets.yml. The apply callback
 // receives all changes and applies hot-reloadable values while arranging any
 // graceful reload behavior required by the application. OnError is called by
 // the watcher loop; its logging should omit configuration values because a
@@ -66,7 +66,7 @@ type ConfigManagerOptions struct {
 	OnError    func(error)
 }
 
-// NewConfigManager creates a watcher for server.yml, yaml.d, secrets.yml and
+// NewConfigManager creates a watcher for server.yml, server.d, secrets.yml and
 // the assets directory. It snapshots existing files so subsequent add, edit
 // and remove operations are detected.
 func NewConfigManager(options ConfigManagerOptions) (*ConfigManager, error) {
@@ -272,7 +272,14 @@ func (m *ConfigManager) fileState() (string, error) {
 	if err := addWatchedFile(files, filepath.Join(configDir, "secrets.yml")); err != nil {
 		return "", err
 	}
-	if err := collectWatchedDirectory(files, filepath.Join(configDir, "yaml.d"), true); err != nil {
+	dropinDir := filepath.Join(configDir, "server.d")
+	if _, err := os.Stat(dropinDir); errors.Is(err, fs.ErrNotExist) {
+		legacyDir := filepath.Join(configDir, "yaml.d")
+		if _, legacyErr := os.Stat(legacyDir); legacyErr == nil {
+			dropinDir = legacyDir
+		}
+	}
+	if err := collectWatchedDirectory(files, dropinDir, true); err != nil {
 		return "", err
 	}
 	if err := collectWatchedDirectory(files, m.assetsDir, false); err != nil {

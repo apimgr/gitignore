@@ -38,8 +38,8 @@ fi
 if [ -L "$CANONICAL_CACHE_DIR" ] || [ ! -d "$CANONICAL_CACHE_DIR" ]; then
   reject_cache_path
 fi
-CONTAINER_TEMP_DIR="/tmp/${PROJECT_ORG}/$(basename "$TEMP_DIR")"
-CONTAINER_CACHE_DIR="/tmp/${PROJECT_ORG}/go/build"
+CONTAINER_TEMP_DIR="/tmp/$(basename "$TEMP_DIR")"
+CONTAINER_CACHE_DIR="/tmp/${PROJECT_ORG}/${INTERNAL_NAME}/go/build"
 CONTAINER_NAME="${PROJECT_NAME}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 NETWORK_NAME="${PROJECT_NAME}-test-${CONTAINER_NAME##*-}"
 DOCKER_MEM="${DOCKER_MEM:-4g}"
@@ -54,10 +54,8 @@ cleanup() {
   if ((NETWORK_CREATED)); then
     docker network rm "$NETWORK_NAME" >/dev/null 2>&1 || true
   fi
-  if ((result == 0)); then
+  if [ -d "$TEMP_DIR" ]; then
     rm -r -- "$TEMP_DIR"
-  else
-    printf 'E2E artifacts retained at %s\n' "$TEMP_DIR" >&2
   fi
   return "$result"
 }

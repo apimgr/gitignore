@@ -82,11 +82,44 @@ func TestStartupURLsUseOnlyResolvedDisplayHost(t *testing.T) {
 }
 
 func TestResolveStartupFQDNUsesDomainEnvironment(t *testing.T) {
-	t.Setenv("DOMAIN", " , api.example.test, www.example.test")
-	if got := resolveStartupFQDN(); got != "api.example.test" {
-		t.Fatalf("resolveStartupFQDN() = %q, want primary DOMAIN entry", got)
+	got, invalid, changed := resolveStartupFQDNFromInputs(" , https://API.Example.test:8443/path, www.example.test", "node.example.test", "", nil, true)
+	if got != "api.example.test" {
+		t.Fatalf("resolveStartupFQDNFromInputs() = %q, want normalized primary DOMAIN entry", got)
 	}
-	if usableConfiguredHost("localhost") || usableConfiguredHost("127.0.0.1") || usableConfiguredHost("") {
-		t.Fatal("loopback or empty display host was accepted")
+	if len(invalid) != 0 {
+		t.Fatalf("invalid values = %#v, want none", invalid)
+	}
+	if len(changed) != 1 || changed[0] != "https://API.Example.test:8443/path=api.example.test" {
+		t.Fatalf("changed values = %#v", changed)
+	}
+}
+
+func TestResolveStartupFQDNRejectsInputIPsButKeepsDetectedPublicIPFallback(t *testing.T) {
+	_, publicIP, err := net.ParseCIDR("8.8.4.4/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, invalid, _ := resolveStartupFQDNFromInputs("8.8.8.8", "192.168.1.20", "router.local", []net.Addr{publicIP}, false)
+	if got != "8.8.4.4" {
+		t.Fatalf("resolved FQDN = %q, want detected public interface IP", got)
+	}
+	if len(invalid) != 3 {
+		t.Fatalf("invalid input values = %#v, want DOMAIN, HOSTNAME, and HOSTNAME environment value", invalid)
+	}
+}
+
+func TestResolveStartupFQDNAcceptsDevelopmentNamesOnlyInDevelopment(t *testing.T) {
+	if got, _, _ := resolveStartupFQDNFromInputs("app.gitignore", "", "", nil, true); got != "app.gitignore" {
+		t.Fatalf("development FQDN = %q, want app.gitignore", got)
+	}
+	if got, invalid, _ := resolveStartupFQDNFromInputs("app.gitignore", "", "", nil, false); got != "" || len(invalid) != 1 {
+		t.Fatalf("production FQDN = %q, invalid = %#v; want empty and rejected input", got, invalid)
+	}
+}
+
+func TestResolveStartupFQDNSkipsDevelopmentLocalhost(t *testing.T) {
+	got, invalid, _ := resolveStartupFQDNFromInputs("localhost,api.example.com", "node.example.com", "", nil, true)
+	if got != "api.example.com" || len(invalid) != 0 {
+		t.Fatalf("resolved FQDN = %q, invalid = %#v; want public domain and no invalid entries", got, invalid)
 	}
 }

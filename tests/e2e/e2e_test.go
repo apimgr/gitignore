@@ -70,7 +70,7 @@ func TestMain(m *testing.M) {
 			os.Exit(2)
 		}
 	}
-	configDir := filepath.Join(tempDir, "config", "yaml.d")
+	configDir := filepath.Join(tempDir, "config", "server.d")
 	if err := os.MkdirAll(configDir, 0o700); err != nil {
 		fmt.Fprintf(os.Stderr, "create E2E config directory: %v\n", err)
 		os.Exit(2)

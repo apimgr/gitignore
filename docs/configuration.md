@@ -37,7 +37,7 @@ The merged view starts with built-in defaults, then reads `server.yml`, drop-ins
 |---|---|
 | `server.yml` | `server.port`, `server.address`, `server.fqdn`, `server.mode`, `server.api_version`, `server.baseurl`, `server.pidfile`, `server.daemonize`, `server.debug`, `server.database`, `server.cache`, `server.ssl`, and `server.trusted_proxies` |
 | `yaml.d/branding.yml` | `server.branding`, `server.seo`, and `web.ui` |
-| `yaml.d/web.yml` | `web.*` except `web.ui`, plus `server.cors`, `server.csrf`, `server.url_detection`, `server.compression`, `server.healthz`, and `server.i18n` |
+| `yaml.d/web.yml` | `web.*` except `web.ui`, plus legacy `server.cors`, `server.csrf`, `server.url_detection`, `server.compression`, `server.healthz`, and `server.i18n` aliases |
 | `yaml.d/pages.yml` | `server.pages` |
 | `yaml.d/contact.yml` | `server.contact` |
 | `yaml.d/privacy.yml` | `server.privacy`, `server.compliance`, and `server.tracking` |
@@ -152,9 +152,7 @@ SQLite uses a single serialized write connection and a query-only read pool. Bot
 | `server.compression.enabled` | `yaml.d/web.yml` | `true` | Boolean. |
 | `server.compression.level` | `yaml.d/web.yml` | `5` | Integer from `1` through `9`. |
 | `server.compression.types` | `yaml.d/web.yml` | `text/html`, `text/css`, `text/javascript`, `application/json`, `application/xml` | List of MIME types. |
-| `server.cors.allowed_origins` | `yaml.d/web.yml` | `["*"]` | Origin list; `["*"]` allows any origin without credentials, `[""]` disables CORS headers, or list explicit origins. |
-| `server.cors.allow_credentials` | `yaml.d/web.yml` | `true` | Boolean; credentials are emitted only for explicitly listed matching origins, never with `*`. |
-| `server.cors.max_age` | `yaml.d/web.yml` | `86400` | Preflight cache age in seconds. |
+| `web.cors` | `yaml.d/web.yml` | `"*"` | `*` allows all origins without credentials; an empty value disables CORS headers; `fqdn`, `remote`, comma-separated origins, or a mix enables a credentialed allow-list that also includes normalized `DOMAIN` entries and learned origins. Trusted proxy hosts are learned after three requests from that host within five minutes. |
 | `server.csrf.enabled` | `yaml.d/web.yml` | `true` | Boolean; disable only for API-only deployments without browser forms. CSRF applies to mutating frontend routes, not API routes. |
 | `server.csrf.token_length` | `yaml.d/web.yml` | `32` | Token length in bytes. |
 | `server.csrf.cookie_name` | `yaml.d/web.yml` | `csrf_token` | Cookie name. |
@@ -162,11 +160,11 @@ SQLite uses a single serialized write connection and a query-only read pool. Bot
 | `server.csrf.secure` | `yaml.d/web.yml` | `auto` | `auto`, `true`, or `false`; `auto` follows HTTPS detection. |
 | `server.csrf.exempt_paths` | `yaml.d/web.yml` | `[]` | Frontend path glob patterns only. Backend routes are outside CSRF scope. |
 | `server.healthz.root.enabled` | `yaml.d/web.yml` | `false` | Boolean; toggles the direct `/healthz` alias. |
-| `server.url_detection.learning` | `yaml.d/web.yml` | `true` | Boolean; enables learning from reverse-proxy host patterns. |
-| `server.url_detection.min_samples` | `yaml.d/web.yml` | `3` | Minimum request samples before inferring a wildcard domain. |
-| `server.url_detection.sample_window` | `yaml.d/web.yml` | `5m` | Duration for pattern analysis. |
-| `server.url_detection.log_changes` | `yaml.d/web.yml` | `true` | Boolean; logs detected domain changes. |
-| `server.url_detection.live_reload` | `yaml.d/web.yml` | `true` | Boolean; applies learned URL changes without restart. |
+| `web.url_detection.learning` | `yaml.d/web.yml` | `true` | Boolean; enables learning from trusted reverse-proxy hosts. |
+| `web.url_detection.min_samples` | `yaml.d/web.yml` | `3` | Integer from 1 to 1000; requests from one host required before it is learned. |
+| `web.url_detection.sample_window` | `yaml.d/web.yml` | `5m` | Duration from 1 minute to 24 hours for host samples. |
+| `web.url_detection.log_changes` | `yaml.d/web.yml` | `true` | Boolean; logs when a reverse-proxy origin becomes learned. |
+| `web.url_detection.live_reload` | `yaml.d/web.yml` | `true` | Boolean; applies learned origins to request-time CORS and CSP without restart. |
 | `server.i18n.default_language` | `yaml.d/web.yml` | `en` | Supported locale code. |
 | `server.i18n.available_languages` | `yaml.d/web.yml` | Every embedded locale; this project supports `en`, `ar`, `de`, `es`, `fr`, `it`, `ja`, and `zh` | List of supported locale codes; may be narrowed, but never below the required six (`en`, `es`, `fr`, `ar`, `de`, `it`). Unsupported languages fall back to English. |
 | `web.api_contact` | `yaml.d/web.yml` | Empty | Public API contact value for discovery. |

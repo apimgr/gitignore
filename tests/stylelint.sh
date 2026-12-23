@@ -13,13 +13,13 @@ if [ -z "$PROJECT_ORG" ] || [ -z "$INTERNAL_NAME" ]; then
   exit 2
 fi
 
-TEMP_PARENT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
-mkdir -p "$TEMP_PARENT"
-TOOL_DIR=$(mktemp -d "$TEMP_PARENT/${INTERNAL_NAME}-XXXXXX")
+PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}}"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TOOL_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 chmod 700 "$TOOL_DIR"
 cleanup() {
   result=$?
-  rm -rf -- "$TOOL_DIR"
+  rm -r -- "$TOOL_DIR"
   return "$result"
 }
 trap cleanup EXIT

@@ -48,9 +48,9 @@ INCUS_TEST_TIMEOUT="${INCUS_TEST_TIMEOUT:-1800}"
 TOR_WAIT="${TOR_WAIT:-300}"
 I2P_WAIT="${I2P_WAIT:-600}"
 INCUS_DNS_SERVER="${INCUS_DNS_SERVER:-}"
-TEMP_PARENT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
-mkdir -p "$TEMP_PARENT"
-TEST_TEMP_DIR=$(mktemp -d "$TEMP_PARENT/${INTERNAL_NAME}-XXXXXX")
+PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}}"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEST_TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 chmod 700 "$TEST_TEMP_DIR"
 BUILD_DIR="$TEST_TEMP_DIR/binaries"
 RELEASE_DIR="$TEST_TEMP_DIR/releases"
@@ -78,8 +78,8 @@ incus_exec() {
   timeout "$limit" incus exec "$CONTAINER_NAME" -- "$@"
 }
 
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
 BUILD_VERSION="${VERSION:-}"
 if [ -z "$BUILD_VERSION" ] && [ -r "$PROJECT_DIR/release.txt" ]; then
   BUILD_VERSION=$(tr -d '[:space:]' <"$PROJECT_DIR/release.txt")
@@ -275,7 +275,7 @@ service_active || fail "service did not start"
 wait_for_health
 
 echo "=== [$INIT] API and client smoke checks ==="
-TEST_TMP_PARENT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
+TEST_TMP_PARENT="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
 mkdir -p "$TEST_TMP_PARENT"
 TEST_TMP=$(mktemp -d "$TEST_TMP_PARENT/${INTERNAL_NAME}-XXXXXX")
 curl -q -fsS -H 'Accept: application/json' "$BASE_URL/api/${API_VERSION}/list" | jq -e 'length > 0' >/dev/null

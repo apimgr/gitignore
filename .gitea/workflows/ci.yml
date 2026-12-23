@@ -77,7 +77,15 @@ jobs:
       options: "--user 0:0"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      - run: govulncheck ./...
+      - name: Scan Go vulnerabilities
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ gitea.repository_owner }}/${{ gitea.event.repository.name }}"
+          mkdir -p "$PROJECT_TMP_DIR/runs" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
+          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${{ gitea.event.repository.name }}-XXXXXX")
+          mkdir -p "$RUN_DIR/go-tmp"
+          trap 'if [ -d "$RUN_DIR" ]; then rm -r -- "$RUN_DIR"; fi' EXIT
+          export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build" GOTMPDIR="$RUN_DIR/go-tmp"
+          govulncheck ./...
 
   lint:
     if: gitea.event_name != 'schedule'
@@ -87,9 +95,17 @@ jobs:
       options: "--user 0:0"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
-      - run: ./tests/stylelint.sh
-      - run: go vet ./...
-      - run: staticcheck ./...
+      - name: Lint Go and CSS
+        run: |
+          PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${{ gitea.repository_owner }}/${{ gitea.event.repository.name }}"
+          mkdir -p "$PROJECT_TMP_DIR/runs" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
+          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${{ gitea.event.repository.name }}-XXXXXX")
+          mkdir -p "$RUN_DIR/go-tmp"
+          trap 'if [ -d "$RUN_DIR" ]; then rm -r -- "$RUN_DIR"; fi' EXIT
+          export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build" GOTMPDIR="$RUN_DIR/go-tmp"
+          ./tests/stylelint.sh
+          go vet ./...
+          staticcheck ./...
 
   test:
     if: gitea.event_name != 'schedule'
@@ -104,11 +120,13 @@ jobs:
 
       - name: Run tests with coverage
         run: |
-          TEMP_ROOT="${TMPDIR:-/tmp}/${{ gitea.repository_owner }}"
-          mkdir -p "$TEMP_ROOT"
-          TEST_TMP=$(mktemp -d "$TEMP_ROOT/${{ gitea.event.repository.name }}-XXXXXX")
-          trap 'case "$TEST_TMP" in "$TEMP_ROOT/${{ gitea.event.repository.name }}-"*) rm -rf -- "$TEST_TMP" ;; esac' EXIT
+          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ gitea.repository_owner }}/${{ gitea.event.repository.name }}"
+          mkdir -p "$TEMP_ROOT/runs" "$TEMP_ROOT/go/mod" "$TEMP_ROOT/go/build"
+          TEST_TMP=$(mktemp -d "$TEMP_ROOT/runs/${{ gitea.event.repository.name }}-XXXXXX")
+          trap 'case "$TEST_TMP" in "$TEMP_ROOT/runs/${{ gitea.event.repository.name }}-"*) rm -r -- "$TEST_TMP" ;; esac' EXIT
+          mkdir -p "$TEST_TMP/go-tmp"
           export TMPDIR="$TEST_TMP"
+          export GOMODCACHE="$TEMP_ROOT/go/mod" GOCACHE="$TEMP_ROOT/go/build" GOTMPDIR="$TEST_TMP/go-tmp"
           go test -run 'TestKeyConsistency|TestLocalesFS' ./src/common/i18n/...
           go test -cover -coverprofile="$TEST_TMP/coverage.out" ./...
           THRESHOLD=60
@@ -170,10 +188,12 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          TEMP_ROOT="${TMPDIR:-/tmp}/${{ gitea.repository_owner }}"
-          mkdir -p "$TEMP_ROOT"
-          OUTPUT_DIR=$(mktemp -d "$TEMP_ROOT/${{ gitea.event.repository.name }}-XXXXXX")
+          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ gitea.repository_owner }}/${{ gitea.event.repository.name }}"
+          mkdir -p "$TEMP_ROOT/runs" "$TEMP_ROOT/go/mod" "$TEMP_ROOT/go/build"
+          OUTPUT_DIR=$(mktemp -d "$TEMP_ROOT/runs/${{ gitea.event.repository.name }}-XXXXXX")
           echo "OUTPUT_DIR=$OUTPUT_DIR" >> "$GITEA_ENV"
+          export GOMODCACHE="$TEMP_ROOT/go/mod" GOCACHE="$TEMP_ROOT/go/build" GOTMPDIR="$OUTPUT_DIR/go-tmp"
+          mkdir -p "$GOTMPDIR"
           LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
           go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "$OUTPUT_DIR/gitignore${{ matrix.ext }}" ./src
           go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "$OUTPUT_DIR/gitignore-cli${{ matrix.ext }}" ./src/client
@@ -189,9 +209,9 @@ jobs:
       - name: Remove temporary build output
         if: always() && env.OUTPUT_DIR != ''
         run: |
-          TEMP_ROOT="${TMPDIR:-/tmp}/${{ gitea.repository_owner }}"
+          TEMP_ROOT="${TMPDIR:-$HOME/.local/tmp}/${{ gitea.repository_owner }}/${{ gitea.event.repository.name }}"
           case "$OUTPUT_DIR" in
-            "$TEMP_ROOT/${{ gitea.event.repository.name }}-"*) rm -rf -- "$OUTPUT_DIR" ;;
+            "$TEMP_ROOT/runs/${{ gitea.event.repository.name }}-"*) rm -r -- "$OUTPUT_DIR" ;;
             *) echo "refusing to remove unexpected build path" >&2; exit 1 ;;
           esac
 

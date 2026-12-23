@@ -11,8 +11,6 @@ pipeline {
         PROJECT_NAME = 'gitignore'
         PROJECT_ORG = 'apimgr'
         INTERNAL_NAME = 'gitignore'
-        BINDIR = 'binaries'
-        RELDIR = 'releases'
         // Go cache bind-mounted from the Jenkins agent: GO_CACHE (mod) and GO_BUILD (build cache)
 
         // =========================================================================
@@ -49,6 +47,11 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 script {
+                    env.PROJECT_TMP_DIR = sh(script: 'printf "%s/apimgr/gitignore" "${TMPDIR:-$HOME/.local/tmp}"', returnStdout: true).trim()
+                    env.GO_CACHE = "${env.PROJECT_TMP_DIR}/go/mod"
+                    env.GO_BUILD = "${env.PROJECT_TMP_DIR}/go/build"
+                    env.BINDIR = "${env.PROJECT_TMP_DIR}/go/bin"
+                    env.RELDIR = "${env.PROJECT_TMP_DIR}/go/release"
                     // Determine build type and version
                     if (env.TAG_NAME) {
                         // Release build (tag push) - matches release.yml
@@ -77,7 +80,7 @@ pipeline {
                     env.LDFLAGS = "-s -w -X 'main.Version=${env.VERSION}' -X 'main.CommitID=${env.COMMIT_ID}' -X 'main.BuildEpoch=${env.BUILD_EPOCH}' -X 'main.OfficialSite=${env.OFFICIAL_SITE}'"
                     env.HAS_CLI = sh(script: '[ -d src/client ] && echo true || echo false', returnStdout: true).trim()
                 }
-                sh 'mkdir -p ${BINDIR} ${RELDIR}'
+                sh 'mkdir -p "${BINDIR}" "${RELDIR}" "${PROJECT_TMP_DIR}/go/mod" "${PROJECT_TMP_DIR}/go/build" "${PROJECT_TMP_DIR}/runs/jenkins-${BUILD_NUMBER}/go-tmp"'
                 echo "Build type: ${BUILD_TYPE}, Version: ${VERSION}"
             }
         }
@@ -92,9 +95,14 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
+                        -e GOTMPDIR=${PROJECT_TMP_DIR}/runs/jenkins-${BUILD_NUMBER}/go-tmp \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
@@ -110,9 +118,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
@@ -129,9 +141,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
@@ -147,9 +163,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
@@ -166,9 +186,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
@@ -184,9 +208,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
@@ -203,9 +231,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
@@ -221,9 +253,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
@@ -248,9 +284,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=amd64 \
@@ -266,9 +306,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=linux \
                                 -e GOARCH=arm64 \
@@ -284,9 +328,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=amd64 \
@@ -302,9 +350,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=darwin \
                                 -e GOARCH=arm64 \
@@ -320,9 +372,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=amd64 \
@@ -338,9 +394,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=windows \
                                 -e GOARCH=arm64 \
@@ -356,9 +416,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=amd64 \
@@ -374,9 +438,13 @@ pipeline {
                             docker run --rm \
                                 --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                                 -v ${WORKSPACE}:/app \
-                                -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
                                 -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                                 -e CGO_ENABLED=0 \
                                 -e GOOS=freebsd \
                                 -e GOARCH=arm64 \
@@ -395,13 +463,17 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                         -v ${WORKSPACE}:/app \
-                        -v ${GO_CACHE:-$HOME/go/pkg/mod}:/usr/local/share/go/pkg/mod \
-                        -v ${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}:/usr/local/share/go/cache \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
                         -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                         -e PROJECT_ORG=${PROJECT_ORG} \
                         -e INTERNAL_NAME=${INTERNAL_NAME} \
                         casjaysdev/go:latest \
-                        sh -eu -c './tests/stylelint.sh; go vet ./...; staticcheck ./...; temp_parent="${TMPDIR:-/tmp}/${PROJECT_ORG}"; mkdir -p "$temp_parent"; test_tmp=$(mktemp -d "$temp_parent/${INTERNAL_NAME}-XXXXXX"); trap '\''case "$test_tmp" in "$temp_parent/${INTERNAL_NAME}-"*) rm -rf -- "$test_tmp" ;; esac'\'' EXIT; export TMPDIR="$test_tmp"; go test -run '\''TestKeyConsistency|TestLocalesFS'\'' ./src/common/i18n/...; go test -coverprofile="$test_tmp/coverage.out" ./...; coverage=$(go tool cover -func="$test_tmp/coverage.out" | grep total | sed "s/.*: \\([0-9]*\\).*/\\1/"); test "$coverage" -ge 60'
+                        sh -eu -c './tests/stylelint.sh; go vet ./...; staticcheck ./...; project_tmp_dir="$PROJECT_TMP_DIR"; mkdir -p "$project_tmp_dir/runs" "$project_tmp_dir/go/mod" "$project_tmp_dir/go/build"; test_tmp=$(mktemp -d "$project_tmp_dir/runs/${INTERNAL_NAME}-XXXXXX"); trap '\''case "$test_tmp" in "$project_tmp_dir/runs/${INTERNAL_NAME}-"*) if [ -d "$test_tmp" ]; then rm -r -- "$test_tmp"; fi ;; esac'\'' EXIT; mkdir -p "$test_tmp/go-tmp"; export TMPDIR="$test_tmp" GOMODCACHE=/usr/local/share/go/pkg/mod GOCACHE=/usr/local/share/go/cache GOTMPDIR="$test_tmp/go-tmp"; go test -run '\''TestKeyConsistency|TestLocalesFS'\'' ./src/common/i18n/...; go test -coverprofile="$test_tmp/coverage.out" ./...; coverage=$(go tool cover -func="$test_tmp/coverage.out" | grep total | sed "s/.*: \\([0-9]*\\).*/\\1/"); test "$coverage" -ge 60'
                 '''
             }
         }
@@ -453,7 +525,18 @@ pipeline {
                     agent { label 'amd64' }
                     steps {
                         sh '''
-                            docker run --rm -v "$WORKSPACE:/app" -w /app \
+                            run_dir=$(mktemp -d "${PROJECT_TMP_DIR}/runs/${PROJECT_NAME}-XXXXXX")
+                            trap 'rm -r -- "$run_dir"' EXIT
+                            mkdir -p "$run_dir/go-tmp"
+                            docker run --rm -v "$WORKSPACE:/app" \
+                                -v "${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR}" \
+                                -v "${GO_CACHE}:/usr/local/share/go/pkg/mod" \
+                                -v "${GO_BUILD}:/usr/local/share/go/cache" \
+                                -w /app \
+                                -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                                -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                                -e GOCACHE=/usr/local/share/go/cache \
+                                -e GOTMPDIR=${PROJECT_TMP_DIR}/runs/$(basename "$run_dir")/go-tmp \
                                 -e GOFLAGS=-buildvcs=false \
                                 casjaysdev/go:latest \
                                 govulncheck ./...
@@ -509,7 +592,11 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                         -v ${WORKSPACE}:/app \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
                         -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                         -e GOFLAGS=-buildvcs=false \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
@@ -520,7 +607,8 @@ pipeline {
                     sha256sum $FILES > sha256.txt
                     sha512sum $FILES > sha512.txt
                 '''
-                archiveArtifacts artifacts: 'releases/*', fingerprint: true
+                sh 'mkdir -p binaries && cp "${RELDIR}"/* binaries/'
+                archiveArtifacts artifacts: 'binaries/*', fingerprint: true
             }
         }
 
@@ -549,7 +637,11 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                         -v ${WORKSPACE}:/app \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
                         -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                         -e GOFLAGS=-buildvcs=false \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
@@ -560,7 +652,8 @@ pipeline {
                     sha256sum $FILES > sha256.txt
                     sha512sum $FILES > sha512.txt
                 '''
-                archiveArtifacts artifacts: 'releases/*', fingerprint: true
+                sh 'mkdir -p binaries && cp "${RELDIR}"/* binaries/'
+                archiveArtifacts artifacts: 'binaries/*', fingerprint: true
             }
         }
 
@@ -589,7 +682,11 @@ pipeline {
                     docker run --rm \
                         --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
                         -v ${WORKSPACE}:/app \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
                         -w /app \
+                        -e PROJECT_TMP_DIR=${PROJECT_TMP_DIR} \
+                        -e GOMODCACHE=/usr/local/share/go/pkg/mod \
+                        -e GOCACHE=/usr/local/share/go/cache \
                         -e GOFLAGS=-buildvcs=false \
                         casjaysdev/go:latest \
                         cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
@@ -600,7 +697,8 @@ pipeline {
                     sha256sum $FILES > sha256.txt
                     sha512sum $FILES > sha512.txt
                 '''
-                archiveArtifacts artifacts: 'releases/*', fingerprint: true
+                sh 'mkdir -p binaries && cp "${RELDIR}"/* binaries/'
+                archiveArtifacts artifacts: 'binaries/*', fingerprint: true
             }
         }
 

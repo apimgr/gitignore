@@ -91,6 +91,7 @@ GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthchec
 	-v $(GO_BUILD):/usr/local/share/go/cache \
 	-w /app \
 	-e CGO_ENABLED=0 \
+	-e PROJECT_TMP_DIR=$(PROJECT_TMP_DIR) \
 	-e GOFLAGS=-buildvcs=false
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 # CGO_ENABLED=0 and GOFLAGS=-buildvcs=false are casjaysdev/go:latest defaults; set explicitly for clarity
@@ -212,7 +213,8 @@ test:
 	@$(GO_DOCKER) sh -c " \
 		mkdir -p \"$(PROJECT_TMP_DIR)/runs\" && \
 		COVDIR=\$$(mktemp -d \"$(PROJECT_TMP_DIR)/runs/$(INTERNAL_NAME)-XXXXXX\") && \
-		trap 'rm -rf \"\$$COVDIR\"' EXIT && \
+		trap 'rm -r -- \"\$$COVDIR\"' EXIT && \
+		mkdir -p "\$$COVDIR/go-tmp" && export GOTMPDIR="\$$COVDIR/go-tmp" && \
 		go mod download && \
 		./tests/stylelint.sh && \
 		go vet ./... && \

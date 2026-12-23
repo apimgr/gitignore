@@ -23,9 +23,9 @@ DOCKER_MEM="${DOCKER_MEM:-4g}"
 DOCKER_CPUS="${DOCKER_CPUS:-2}"
 DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
 DOCKER_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
-TEMP_PARENT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
-mkdir -p "$TEMP_PARENT"
-TEST_TEMP_DIR=$(mktemp -d "$TEMP_PARENT/${INTERNAL_NAME}-XXXXXX")
+PROJECT_TMP_DIR="${PROJECT_TMP_DIR:-${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}}"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEST_TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 chmod 700 "$TEST_TEMP_DIR"
 BUILD_DIR="$TEST_TEMP_DIR/binaries"
 CONTAINER_TEMP_DIR="/tmp/${PROJECT_ORG}/$(basename "$TEST_TEMP_DIR")/runtime"
@@ -37,14 +37,14 @@ cleanup() {
     timeout 60 docker rm -f "$container_name" >/dev/null 2>&1 || true
   done
   if [ -n "$TEST_TEMP_DIR" ] && [ -d "$TEST_TEMP_DIR" ]; then
-    rm -rf -- "$TEST_TEMP_DIR"
+    rm -r -- "$TEST_TEMP_DIR"
   fi
   return "$status"
 }
 trap cleanup EXIT INT TERM
 
-GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
 BUILD_VERSION="${VERSION:-}"
 if [ -z "$BUILD_VERSION" ] && [ -r "$PROJECT_DIR/release.txt" ]; then
   BUILD_VERSION=$(tr -d '[:space:]' <"$PROJECT_DIR/release.txt")

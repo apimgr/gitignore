@@ -21,13 +21,13 @@ INTERNAL_NAME="${INTERNAL_NAME:-$(basename "${REPOSITORY_URL%.git}")}"
 case "$PROJECT_ORG:$INTERNAL_NAME" in
     *[!A-Za-z0-9_:-]*|:*|*:) echo "Invalid project temp directory identity" >&2; exit 1 ;;
 esac
-TEMP_PARENT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
-mkdir -p "$TEMP_PARENT"
-TEMP_DIR=$(mktemp -d "$TEMP_PARENT/${INTERNAL_NAME}-XXXXXX")
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+TEMP_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
 TEMP_FILE="$TEMP_DIR/$BINARY_NAME.new"
 cleanup_temp() {
     case "$TEMP_DIR" in
-        "$TEMP_PARENT/${INTERNAL_NAME}-"*) rm -rf -- "$TEMP_DIR" ;;
+        "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-"*) rm -r -- "$TEMP_DIR" ;;
     esac
 }
 trap cleanup_temp EXIT

@@ -50,12 +50,12 @@ This target runs `go vet`, `staticcheck`, `govulncheck`, ShellCheck and shfmt fo
 ./tests/e2e.sh
 ```
 
-Each run removes its temporary Go caches by default. For repeat runs, set `PROJECT_E2E_CACHE_DIR` to a real directory directly under `${TMPDIR:-/tmp}/{project_org}` whose name starts with `{internal_name}-`. The runner rejects traversal and symlink paths, reuses its Go build and module caches there, and keeps each run's database, logs, and browser artifacts separate:
+The E2E runner uses the shared Go module and build caches under `$PROJECT_TMP_DIR/go/{mod,build}` and keeps run data under `$PROJECT_TMP_DIR/runs/{run-id}`. `PROJECT_E2E_CACHE_DIR`, when set, must equal `$PROJECT_TMP_DIR/go/build`; traversal and symlink paths are rejected.
 
 ```sh
-cache_parent="${TMPDIR:-/tmp}/apimgr"
-mkdir -p "$cache_parent"
-cache_dir=$(mktemp -d "$cache_parent/gitignore-e2e-cache-XXXXXX")
+project_tmp_dir="${TMPDIR:-$HOME/.local/tmp}/apimgr/gitignore"
+mkdir -p "$project_tmp_dir/go/build"
+cache_dir="$project_tmp_dir/go/build"
 PROJECT_E2E_CACHE_DIR="$cache_dir" ./tests/e2e.sh
 ```
 
@@ -75,9 +75,9 @@ Update the relevant pages in `docs/` when browser routes, API behavior, configur
 Validate the documentation with MkDocs and keep generated files in a project-scoped temporary directory:
 
 ```sh
-temp_parent="${TMPDIR:-/tmp}/apimgr"
-mkdir -p "$temp_parent"
-temp_dir=$(mktemp -d "$temp_parent/gitignore-docs-XXXXXX")
+project_tmp_dir="${TMPDIR:-$HOME/.local/tmp}/apimgr/gitignore"
+mkdir -p "$project_tmp_dir/runs"
+temp_dir=$(mktemp -d "$project_tmp_dir/runs/gitignore-docs-XXXXXX")
 trap 'rm -rf -- "$temp_dir"' EXIT
 python -m mkdocs build --strict --site-dir "$temp_dir/site"
 ```

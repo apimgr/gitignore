@@ -70,6 +70,7 @@ type backupManifest struct {
 	SnapshotAt       string               `json:"snapshot_at"`
 	CreatedBy        string               `json:"created_by"`
 	AppVersion       string               `json:"app_version"`
+	SourceDriver     string               `json:"source_driver"`
 	Type             string               `json:"type"`
 	SHA256           string               `json:"sha256"`
 	BaseBackup       string               `json:"base_backup,omitempty"`
@@ -195,24 +196,25 @@ func yamlMappingValue(node *yaml.Node, key string) *yaml.Node {
 
 // buildBackupArchive builds a gzip-compressed tar in memory containing the
 // manifest and all source files, returning the raw archive bytes.
-func buildBackupArchive(sources []backupSource, encrypted bool) ([]byte, error) {
-	return buildBackupArchiveAt(sources, encrypted, time.Now().UTC(), "full", "", "", nil)
+func buildBackupArchive(sources []backupSource, encrypted bool, sourceDriver string) ([]byte, error) {
+	return buildBackupArchiveAt(sources, encrypted, time.Now().UTC(), "full", "", "", nil, sourceDriver)
 }
 
-func buildBackupArchiveAt(sources []backupSource, encrypted bool, snapshotAt time.Time, backupType, baseBackup, baseSHA256 string, deleted []string) ([]byte, error) {
+func buildBackupArchiveAt(sources []backupSource, encrypted bool, snapshotAt time.Time, backupType, baseBackup, baseSHA256 string, deleted []string, sourceDriver string) ([]byte, error) {
 	manifest := backupManifest{
-		Version:    backupManifestVersion,
-		CreatedAt:  snapshotAt.UTC().Format(time.RFC3339),
-		SnapshotAt: snapshotAt.UTC().Format(time.RFC3339),
-		CreatedBy:  "operator",
-		AppVersion: Version,
-		Type:       backupType,
-		BaseBackup: baseBackup,
-		BaseSHA256: baseSHA256,
-		Deleted:    append([]string(nil), deleted...),
-		Checksums:  make(map[string]string),
-		Files:      make([]backupManifestFile, 0, len(sources)),
-		Encrypted:  encrypted,
+		Version:      backupManifestVersion,
+		CreatedAt:    snapshotAt.UTC().Format(time.RFC3339),
+		SnapshotAt:   snapshotAt.UTC().Format(time.RFC3339),
+		CreatedBy:    "operator",
+		AppVersion:   Version,
+		SourceDriver: db.ResolveDialect(sourceDriver).Name,
+		Type:         backupType,
+		BaseBackup:   baseBackup,
+		BaseSHA256:   baseSHA256,
+		Deleted:      append([]string(nil), deleted...),
+		Checksums:    make(map[string]string),
+		Files:        make([]backupManifestFile, 0, len(sources)),
+		Encrypted:    encrypted,
 	}
 	if encrypted {
 		manifest.EncryptionMethod = "AES-256-GCM"
@@ -528,7 +530,7 @@ func runBackup(cfg *config.ServerConfig, configDir, dataDir, backupFile string) 
 		return errors.New(cliText("cli.backup.nothing_to_back_up"))
 	}
 
-	archive, err := buildBackupArchive(sources, encrypt)
+	archive, err := buildBackupArchive(sources, encrypt, db.ResolveDialect(cfgDatabaseDriver(cfg)).Name)
 	if err != nil {
 		return err
 	}
@@ -641,7 +643,7 @@ func runScheduledBackup(cfg *config.ServerConfig, configDir, dataDir, backupDir,
 	if password != "" {
 		name += ".enc"
 	}
-	if err := writeBackupArchive(filepath.Join(backupDir, name), sources, password, snapshotAt, "full", "", "", nil, cfg.Server.Restore); err != nil {
+	if err := writeBackupArchive(filepath.Join(backupDir, name), sources, password, snapshotAt, "full", "", "", nil, db.ResolveDialect(cfgDatabaseDriver(cfg)).Name, cfg.Server.Restore); err != nil {
 		return err
 	}
 	if _, err := applyBackupRetention(backupDir, cfg.Server.Backup.Retention, password); err != nil {
@@ -775,7 +777,7 @@ func writeIncrementalBackup(cfg *config.ServerConfig, sources []backupSource, di
 	}
 	sort.Strings(deleted)
 	baseName := filepath.Base(basePath)
-	archive, err := buildBackupArchiveAt(changed, password != "", snapshotAt, "incremental", baseName, baseSum, deleted)
+	archive, err := buildBackupArchiveAt(changed, password != "", snapshotAt, "incremental", baseName, baseSum, deleted, db.ResolveDialect(cfgDatabaseDriver(cfg)).Name)
 	if err != nil {
 		return err
 	}
@@ -828,8 +830,8 @@ func writeIncrementalBackup(cfg *config.ServerConfig, sources []backupSource, di
 	return nil
 }
 
-func writeBackupArchive(path string, sources []backupSource, password string, snapshotAt time.Time, backupType, baseName, baseSum string, deleted []string, limits config.RestoreConfig) error {
-	archive, err := buildBackupArchiveAt(sources, password != "", snapshotAt, backupType, baseName, baseSum, deleted)
+func writeBackupArchive(path string, sources []backupSource, password string, snapshotAt time.Time, backupType, baseName, baseSum string, deleted []string, sourceDriver string, limits config.RestoreConfig) error {
+	archive, err := buildBackupArchiveAt(sources, password != "", snapshotAt, backupType, baseName, baseSum, deleted, sourceDriver)
 	if err != nil {
 		return err
 	}
@@ -902,6 +904,23 @@ func cfgDatabaseDriver(cfg *config.ServerConfig) string {
 		return "sqlite"
 	}
 	return cfg.Server.Database.Driver
+}
+
+func backupSourceDriver(manifest *backupManifest) string {
+	if manifest == nil {
+		return "sqlite"
+	}
+	if strings.TrimSpace(manifest.SourceDriver) != "" {
+		return db.ResolveDialect(manifest.SourceDriver).Name
+	}
+	if containsBackupContent(manifest.Contents, "db/server.db") {
+		return "sqlite"
+	}
+	return "remote"
+}
+
+func shouldRestoreArchivedAppSecrets(driver string, existedBeforeInit bool) bool {
+	return db.ResolveDialect(driver).Name == "sqlite" || !existedBeforeInit
 }
 
 func prepareBackupSources(cfg *config.ServerConfig, configDir, dataDir string) ([]backupSource, func(), error) {
@@ -1020,15 +1039,6 @@ func prepareBackupSources(cfg *config.ServerConfig, configDir, dataDir string) (
 			}
 		}
 		sources = filtered
-		if cfg != nil && cfg.Server.Database.Cache.Enabled {
-			if _, err := os.Stat(db.LocalCachePath(dataDir)); err == nil {
-				path, err := createSnapshot(func(path string) error { return db.SnapshotLocalCache(context.Background(), path) })
-				if err != nil {
-					return nil, func() {}, fmt.Errorf("snapshot local database cache: %w", err)
-				}
-				sources = append(sources, backupSource{archivePath: "db/server.db", diskPath: path})
-			}
-		}
 	}
 	for i := range sources {
 		if sources[i].diskPath == filepath.Join(directory, "server.db") {
@@ -1470,7 +1480,13 @@ func verifyBackupPGP(backupFile, password string) error {
 	if !hasRestoredPGPKeypair(manifest.Contents) {
 		return errors.New(cliText("cli.backup.pgp_key_files_missing"))
 	}
-	for _, required := range []string{"security/pgp.pub.asc", "security/pgp.priv.asc.enc", "db/server.db"} {
+	requiredFiles := []string{"security/pgp.pub.asc", "security/pgp.priv.asc.enc"}
+	if backupSourceDriver(manifest) == "sqlite" {
+		requiredFiles = append(requiredFiles, "db/server.db")
+	} else {
+		requiredFiles = append(requiredFiles, "app_secrets.json")
+	}
+	for _, required := range requiredFiles {
 		if manifest.Checksums[required] == "" {
 			return fmt.Errorf("%s", cliText("cli.backup.manifest_checksum_missing", "path", required))
 		}
@@ -1592,7 +1608,6 @@ func mergeIncrementalRestore(incrementalPath, password, incrementalStage string,
 func verifyStagedPGP(staging string) error {
 	privatePath := filepath.Join(staging, "security", "pgp.priv.asc.enc")
 	publicPath := filepath.Join(staging, "security", "pgp.pub.asc")
-	databasePath := filepath.Join(staging, "db", "server.db")
 	privateEnvelope, err := os.ReadFile(privatePath)
 	if err != nil {
 		return fmt.Errorf("%s: %w", cliText("cli.backup.pgp_private_key_missing"), err)
@@ -1601,18 +1616,45 @@ func verifyStagedPGP(staging string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", cliText("cli.backup.pgp_public_key_missing"), err)
 	}
-	conn, err := sql.Open("sqlite", databasePath)
-	if err != nil {
-		return fmt.Errorf("%s: %w", cliText("cli.backup.database_open_failed"), err)
-	}
-	defer func() { _ = conn.Close() }()
 	var encodedSecret string
-	err = conn.QueryRow("SELECT value FROM app_secrets WHERE name = ?", "installation_secret").Scan(&encodedSecret)
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such column: name") {
-		err = conn.QueryRow("SELECT value FROM app_secrets WHERE key = ?", "installation_secret").Scan(&encodedSecret)
-	}
-	if err != nil {
-		return fmt.Errorf("%s: %w", cliText("cli.backup.installation_secret_unavailable"), err)
+	databasePath := filepath.Join(staging, "db", "server.db")
+	if _, err := os.Stat(databasePath); err == nil {
+		conn, openErr := sql.Open("sqlite", databasePath)
+		if openErr != nil {
+			return fmt.Errorf("%s: %w", cliText("cli.backup.database_open_failed"), openErr)
+		}
+		defer func() { _ = conn.Close() }()
+		err = conn.QueryRow("SELECT value FROM app_secrets WHERE name = ?", "installation_secret").Scan(&encodedSecret)
+		if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such column: name") {
+			err = conn.QueryRow("SELECT value FROM app_secrets WHERE key = ?", "installation_secret").Scan(&encodedSecret)
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", cliText("cli.backup.installation_secret_unavailable"), err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s: %w", cliText("cli.backup.database_open_failed"), err)
+	} else {
+		secretPath := filepath.Join(staging, "app_secrets.json")
+		secretData, readErr := os.ReadFile(secretPath)
+		if readErr != nil {
+			return fmt.Errorf("%s: %w", cliText("cli.backup.installation_secret_unavailable"), readErr)
+		}
+		var secrets []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		}
+		if err := json.Unmarshal(secretData, &secrets); err != nil {
+			return fmt.Errorf("%s: %w", cliText("cli.backup.installation_secret_unavailable"), err)
+		}
+		for _, secret := range secrets {
+			if secret.Name == "installation_secret" {
+				encodedSecret = secret.Value
+				break
+			}
+		}
+		if encodedSecret == "" {
+			return errors.New(cliText("cli.backup.installation_secret_unavailable"))
+		}
 	}
 	secret, err := base64.StdEncoding.DecodeString(encodedSecret)
 	if err != nil || len(secret) != 32 {
@@ -1700,6 +1742,12 @@ func runRestore(backupFile, configDir, dataDir string) (result error) {
 		fmt.Println(cliText("cli.backup.version_mismatch_warning", "backup_version", manifest.AppVersion, "running_version", Version))
 	}
 	fmt.Println(cliText("cli.backup.verification_ok"))
+	restoredConfig, err := config.LoadFile(filepath.Join(staging, "server.yml"))
+	if err != nil {
+		return fmt.Errorf("load verified restore configuration: %w", err)
+	}
+	targetDriver := db.ResolveDialect(cfgDatabaseDriver(restoredConfig)).Name
+	targetRemote := targetDriver != "sqlite" && targetDriver != "libsql"
 
 	// Install each verified file to its live location. server.yml goes to the
 	// config dir; everything else is relative to the config dir except the
@@ -1708,6 +1756,9 @@ func runRestore(backupFile, configDir, dataDir string) (result error) {
 	externalSSLRestored := false
 	for _, rel := range manifest.Contents {
 		if rel == "app_secrets.json" {
+			continue
+		}
+		if rel == "db/server.db" && targetRemote {
 			continue
 		}
 		src := filepath.Join(staging, filepath.Clean(rel))
@@ -1739,11 +1790,11 @@ func runRestore(backupFile, configDir, dataDir string) (result error) {
 		}
 	}
 	if containsBackupContent(manifest.Contents, "app_secrets.json") {
-		restoredConfig, configErr := config.LoadFile(filepath.Join(configDir, "server.yml"))
-		if configErr != nil {
-			return fmt.Errorf("load restored database configuration: %w", configErr)
+		sourceDatabase := ""
+		if backupSourceDriver(manifest) == "sqlite" && containsBackupContent(manifest.Contents, "db/server.db") {
+			sourceDatabase = filepath.Join(staging, "db", "server.db")
 		}
-		if err := restoreAppSecrets(filepath.Join(staging, "app_secrets.json"), dataDir, restoredConfig); err != nil {
+		if err := restoreAppSecrets(filepath.Join(staging, "app_secrets.json"), dataDir, restoredConfig, backupSourceDriver(manifest), sourceDatabase); err != nil {
 			return fmt.Errorf("restore app secrets: %w", err)
 		}
 	}
@@ -1798,7 +1849,7 @@ func containsBackupContent(contents []string, want string) bool {
 	return false
 }
 
-func restoreAppSecrets(path, dataDir string, cfg *config.ServerConfig) error {
+func restoreAppSecrets(path, dataDir string, cfg *config.ServerConfig, sourceDriver, sourceDatabase string) error {
 	var secrets []struct {
 		Name      string `json:"name"`
 		Value     string `json:"value"`
@@ -1815,7 +1866,18 @@ func restoreAppSecrets(path, dataDir string, cfg *config.ServerConfig) error {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	return db.Write(context.Background(), func(tx *sql.Tx) error {
+	if sourceDatabase != "" && db.ResolveDialect(cfgDatabaseDriver(cfg)).Locality == "remote" && !db.DatabaseHadDataAtInit() {
+		if err := db.SeedSQLiteDatabase(context.Background(), sourceDatabase); err != nil {
+			return fmt.Errorf("seed empty remote database from SQLite backup: %w", err)
+		}
+	}
+	if sourceDriver == "sqlite" && sourceDatabase != "" && db.ResolveDialect(cfgDatabaseDriver(cfg)).Locality == "remote" && db.DatabaseHadDataAtInit() {
+		return nil
+	}
+	if !shouldRestoreArchivedAppSecrets(cfgDatabaseDriver(cfg), db.ApplicationSecretsExistedAtInit()) {
+		return nil
+	}
+	return db.Write(context.Background(), func(tx db.Transaction) error {
 		for _, secret := range secrets {
 			if secret.Name == "" {
 				return errors.New("app secret has no name")

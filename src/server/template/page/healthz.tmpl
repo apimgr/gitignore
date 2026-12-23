@@ -5,6 +5,7 @@
 {{if .Health.Project.Tagline}}<p class="page-lead">{{.Health.Project.Tagline}}</p>{{else if .Health.Project.Description}}<p class="page-lead">{{.Health.Project.Description}}</p>{{end}}
 </header>
 <div class="status-banner {{.Health.BannerClass}}"><span class="status-icon" aria-hidden="true">{{.Health.StatusIcon}}</span> <span class="status-text">{{.Health.StatusText}}</span></div>
+{{if .Health.DegradedReasons}}<section class="section-card" aria-labelledby="health-degraded-reasons"><h2 id="health-degraded-reasons">{{t .Lang "health.field.status"}}</h2><ul>{{range .Health.DegradedReasons}}<li><code>{{.}}</code></li>{{end}}</ul></section>{{end}}
 {{if .Health.Maintenance}}<section class="section-card" aria-labelledby="health-maintenance"><h2 id="health-maintenance">{{t .Lang "health.status.maintenance"}}</h2><p>{{.Health.Maintenance.Message}}</p><dl class="info-list"><dt>{{t .Lang "health.field.status"}}</dt><dd>{{.Health.Maintenance.Reason}}</dd><dt>{{t .Lang "health.field.attempts"}}</dt><dd>{{number .Lang .Health.Maintenance.SelfHealing.Attempts}}</dd></dl></section>{{end}}
 <section class="section-card" aria-labelledby="health-version">
 <h2 id="health-version">{{t .Lang "health.section.version"}}</h2>
@@ -19,6 +20,7 @@
 <dl class="info-list">
 <dt>{{t .Lang "health.field.uptime"}}</dt><dd>{{.Health.UptimeHuman}}</dd>
 <dt>{{t .Lang "health.field.mode"}}</dt><dd><span class="badge badge-{{.Health.Mode}}">{{.Health.ModeLabel}}</span></dd>
+<dt>{{t .Lang "health.check.database"}}</dt><dd><code>{{.Health.DBType}}</code> · <code>{{.Health.DBLocality}}</code></dd>
 <dt>{{t .Lang "health.field.checked"}}</dt><dd><time datetime="{{.Health.TimestampISO}}">{{.Health.TimestampHuman}}</time></dd>
 </dl>
 </section>
@@ -27,7 +29,8 @@
 <ul class="feature-list">
 <li>{{t .Lang "health.feature.tor"}}: <span class="status {{statusClass .Health.Features.Tor.Status}}">{{t .Lang (printf "health.feature_status.%s" .Health.Features.Tor.Status)}}</span>{{if .Health.Features.Tor.Hostname}} <span class="code-block"><code>{{.Health.Features.Tor.Hostname}}</code></span>{{end}}</li>
 {{if .Health.Features.I2P.Enabled}}<li>{{t .Lang "health.feature.i2p"}}: <span class="status {{statusClass .Health.Features.I2P.Status}}">{{t .Lang (printf "health.feature_status.%s" .Health.Features.I2P.Status)}}</span>{{if .Health.Features.I2P.Hostname}} <span class="code-block"><code>{{.Health.Features.I2P.Hostname}}</code></span>{{end}}</li>{{end}}
-<li>{{t .Lang "health.feature.geoip"}}: {{enabled .Lang .Health.Features.GeoIP}}</li>
+<li>{{t .Lang "health.feature.geoip"}}: <code>{{.Health.Features.GeoIP}}</code></li>
+<li>{{t .Lang "health.check.cache"}}: <code>{{.Health.Features.Cache.Fallback}}</code></li>
 </ul>
 </section>
 <section class="section-card" aria-labelledby="health-checks">

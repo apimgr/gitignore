@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"log"
 	mrand "math/rand/v2"
 	"net/url"
@@ -19,6 +20,9 @@ import (
 	"sync"
 	"time"
 
+	_ "github.com/go-sql-driver/mysql"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/microsoft/go-mssqldb"
 	_ "modernc.org/sqlite"
 )
 
@@ -27,6 +31,9 @@ var (
 	readConn           *sql.DB
 	remoteReadConn     *sql.DB
 	sqliteConn         bool
+	activeDialect      string
+	appSecretsExisted  bool
+	databaseHadData    bool
 	localSQLitePath    string
 	localCache         *remoteSQLiteCache
 	mu                 sync.RWMutex
@@ -47,6 +54,44 @@ type queryExecutor interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+type Transaction interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+type dialectExecutor struct {
+	queryExecutor
+	dialect string
+}
+
+func (executor dialectExecutor) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return executor.queryExecutor.ExecContext(ctx, rewriteDialectQuery(query, executor.dialect), args...)
+}
+
+func (executor dialectExecutor) Exec(query string, args ...any) (sql.Result, error) {
+	return executor.ExecContext(context.Background(), query, args...)
+}
+
+func (executor dialectExecutor) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return executor.queryExecutor.QueryContext(ctx, rewriteDialectQuery(query, executor.dialect), args...)
+}
+
+func (executor dialectExecutor) Query(query string, args ...any) (*sql.Rows, error) {
+	return executor.QueryContext(context.Background(), query, args...)
+}
+
+func (executor dialectExecutor) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return executor.queryExecutor.QueryRowContext(ctx, rewriteDialectQuery(query, executor.dialect), args...)
+}
+
+func (executor dialectExecutor) QueryRow(query string, args ...any) *sql.Row {
+	return executor.QueryRowContext(context.Background(), query, args...)
 }
 
 // ConnectionConfig selects SQLite or a remote libSQL database.
@@ -91,6 +136,7 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 	mu.Lock()
 	defer mu.Unlock()
 	localSQLitePath = ""
+	appSecretsExisted = false
 	connection := ConnectionConfig{Driver: "sqlite"}
 	if len(configured) > 0 {
 		connection = configured[0]
@@ -112,18 +158,21 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 		pool.MaxIdleTime = time.Minute
 	}
 	driverName := normalizeDatabaseDriver(connection.Driver)
-	if driverName != "sqlite" && driverName != "libsql" {
+	if driverName != "sqlite" && driverName != "libsql" && driverName != "postgres" && driverName != "mysql" && driverName != "mssql" {
 		return fmt.Errorf("unsupported server.database.driver %q", connection.Driver)
 	}
 	if driverName == "sqlite" && connection.Cache.Enabled {
 		return errors.New("server.database.cache is supported only with server.database.driver=libsql")
 	}
+	activeDialect = driverName
+	databaseHadData = false
 
 	// DATABASE_DIR is an init-only override (AI.md PART 5 "Init-Only Variables",
 	// PART 26): when set it takes precedence over the default {data_dir}/db
 	// location. Read once at startup.
 	dsn := connection.URL
-	if driverName == "sqlite" {
+	switch driverName {
+	case "sqlite":
 		dbDir := filepath.Join(dataDir, "db")
 		if v := strings.TrimSpace(os.Getenv("DATABASE_DIR")); v != "" {
 			dbDir = v
@@ -134,12 +183,18 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 		if dsn == "" {
 			dsn = filepath.Join(dbDir, "server.db")
 		}
-	} else {
+	case "libsql":
 		if connection.Cache.Enabled {
 			connection.Cache.Path = ResolveLocalCachePath(dataDir, connection.Cache.Path)
 		}
 		var err error
 		dsn, err = libSQLURL(dsn, connection.Token)
+		if err != nil {
+			return err
+		}
+	case "mysql":
+		var err error
+		dsn, err = mysqlDSN(dsn)
 		if err != nil {
 			return err
 		}
@@ -236,39 +291,55 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 	}
 
 	if remoteOnline {
+		if driverName != "sqlite" {
+			hasData, err := remoteDatabaseHasData(ctx, c, driverName)
+			if err != nil {
+				_ = c.Close()
+				_ = r.Close()
+				return fmt.Errorf("failed to inspect configured database state: %w", err)
+			}
+			databaseHadData = hasData
+		}
+		secretsExisted := false
 		// Reconcile schema drift and create the schema in one write transaction.
-		if err := writeWithDB(ctx, c, driverName == "sqlite", "database schema", func(tx *sql.Tx) error {
+		if err := writeWithDB(ctx, c, driverName, "database schema", func(tx Transaction) error {
+			dialectTx := dialectExecutor{queryExecutor: tx, dialect: driverName}
 			// Phase 1 creates missing tables only; existing table key types remain untouched.
-			if err := createSchema(ctx, tx); err != nil {
+			if err := createSchema(ctx, dialectTx); err != nil {
 				return fmt.Errorf("failed to create schema tables: %w", err)
 			}
 			// Phase 2 adds every column needed by data migrations and indexes.
-			if err := addSchemaColumns(ctx, tx); err != nil {
+			if err := addSchemaColumns(ctx, dialectTx); err != nil {
 				return fmt.Errorf("failed to add schema columns: %w", err)
 			}
 			// Phase 3 rewrites legacy data only after all destination columns exist.
-			if err := migrateSchemaData(ctx, tx); err != nil {
+			if err := migrateSchemaData(ctx, dialectTx); err != nil {
 				return fmt.Errorf("failed to migrate schema data: %w", err)
 			}
-			column, err := migrateOwnerTokenPublicIDs(ctx, tx)
+			column, err := migrateOwnerTokenPublicIDs(ctx, dialectTx)
 			if err != nil {
 				return fmt.Errorf("failed to migrate owner token public IDs: %w", err)
 			}
 			tokenIDColumn = column
-			if err := migrateCanonicalState(ctx, tx); err != nil {
+			if err := migrateCanonicalState(ctx, dialectTx); err != nil {
 				return fmt.Errorf("failed to migrate canonical server state: %w", err)
 			}
-			if err := importLegacySecrets(ctx, tx, connection.LegacySecrets); err != nil {
+			var secretCount int
+			if err := dialectTx.QueryRowContext(ctx, "SELECT COUNT(*) FROM app_secrets").Scan(&secretCount); err != nil {
+				return fmt.Errorf("failed to inspect application secrets: %w", err)
+			}
+			secretsExisted = secretCount > 0
+			if err := importLegacySecrets(ctx, dialectTx, connection.LegacySecrets); err != nil {
 				return fmt.Errorf("failed to import legacy application secrets: %w", err)
 			}
-			if err := initializeGeneratedAppSecrets(ctx, tx); err != nil {
+			if err := initializeGeneratedAppSecrets(ctx, dialectTx); err != nil {
 				return fmt.Errorf("failed to initialize generated application secrets: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`); err != nil {
+			if _, err := dialectTx.ExecContext(ctx, `UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`); err != nil {
 				return fmt.Errorf("failed to migrate primary owner token scopes: %w", err)
 			}
 			// Phase 4 creates indexes after every referenced column is present.
-			if err := createSchemaIndexes(ctx, tx); err != nil {
+			if err := createSchemaIndexes(ctx, dialectTx); err != nil {
 				return fmt.Errorf("failed to create schema indexes: %w", err)
 			}
 			return nil
@@ -278,6 +349,7 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 			return err
 		}
 		ownerTokenIDColumn = tokenIDColumn
+		appSecretsExisted = secretsExisted
 	}
 
 	conn = c
@@ -316,7 +388,13 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 		ownerTokenIDColumn = column
 	}
 	if !remoteOnline && localCache != nil {
-		if err := writeWithDB(ctx, localCache.writer, true, "initialize cached application secrets", func(tx *sql.Tx) error {
+		secretsExisted := false
+		if err := writeWithDB(ctx, localCache.writer, "sqlite", "initialize cached application secrets", func(tx Transaction) error {
+			var secretCount int
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM app_secrets").Scan(&secretCount); err != nil {
+				return err
+			}
+			secretsExisted = secretCount > 0
 			if err := importLegacySecrets(ctx, tx, connection.LegacySecrets); err != nil {
 				return err
 			}
@@ -327,10 +405,13 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 			_ = r.Close()
 			return fmt.Errorf("failed to initialize generated application secrets: %w", err)
 		}
+		appSecretsExisted = secretsExisted
 	}
 	if err := loadRateLimitEvents(ctx, readConn); err != nil {
 		conn, readConn = nil, nil
 		sqliteConn = false
+		activeDialect = ""
+		databaseHadData = false
 		_ = c.Close()
 		_ = r.Close()
 		return fmt.Errorf("failed to load rate-limit counters: %w", err)
@@ -338,6 +419,7 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 	if err := loadHotTokenUses(ctx, readConn); err != nil {
 		conn, readConn = nil, nil
 		sqliteConn = false
+		activeDialect = ""
 		_ = c.Close()
 		_ = r.Close()
 		return fmt.Errorf("failed to load owner-token counters: %w", err)
@@ -346,7 +428,7 @@ func Init(dataDir string, configured ...ConnectionConfig) error {
 	return nil
 }
 
-func importLegacySecrets(ctx context.Context, tx *sql.Tx, secrets map[string]string) error {
+func importLegacySecrets(ctx context.Context, tx queryExecutor, secrets map[string]string) error {
 	allowed := map[string]bool{
 		"installation_secret": true, "installation_secret_previous": true,
 		"installation_secret_previous_until": true, "encryption_key_previous": true,
@@ -388,7 +470,148 @@ func ApplicationSecret(name string) ([]byte, error) {
 	return secret, nil
 }
 
-func initializeGeneratedAppSecrets(ctx context.Context, tx *sql.Tx) error {
+func ApplicationSecretsExistedAtInit() bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	return appSecretsExisted
+}
+
+func DatabaseHadDataAtInit() bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	return databaseHadData
+}
+
+func SeedSQLiteDatabase(ctx context.Context, sourcePath string) error {
+	mu.RLock()
+	initialized := conn != nil
+	dialect := activeDialect
+	hasData := databaseHadData
+	mu.RUnlock()
+	if !initialized {
+		return errors.New("database is not initialized")
+	}
+	if dialect == "sqlite" {
+		return errors.New("SQLite database seeding requires a remote database destination")
+	}
+	if hasData {
+		return errors.New("refusing to seed a remote database that contained data before restore")
+	}
+	source, err := sql.Open("sqlite", sourcePath)
+	if err != nil {
+		return errors.New("failed to open verified SQLite restore database")
+	}
+	defer func() { _ = source.Close() }()
+	if err := source.PingContext(ctx); err != nil {
+		return errors.New("failed to read verified SQLite restore database")
+	}
+	tables := []string{
+		"rate_limits", "rate_limit_events", "audit_log", "scheduler_tasks", "scheduler_history", "backups",
+		"ip_blocks", "server_stats", "server_stat_hours", "pgp_key_metadata", "security_reports",
+		"security_thanks", "owners", "api_tokens",
+	}
+	return WriteBulk(ctx, func(tx Transaction) error {
+		for _, table := range tables {
+			rows, err := source.QueryContext(ctx, "SELECT * FROM "+table)
+			if err != nil {
+				return fmt.Errorf("read SQLite restore table %s: %w", table, err)
+			}
+			columns, err := rows.Columns()
+			if err != nil {
+				_ = rows.Close()
+				return err
+			}
+			remoteTable := serverObjectName(table, true)
+			identity := dialect == "mssql" && sqliteIdentityTable(table)
+			if identity {
+				if _, err := tx.ExecContext(ctx, "SET IDENTITY_INSERT dbo."+remoteTable+" ON"); err != nil {
+					_ = rows.Close()
+					return err
+				}
+			}
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(columns)), ",")
+			statement := "INSERT INTO " + table + " (" + strings.Join(columns, ", ") + ") VALUES (" + placeholders + ")"
+			for rows.Next() {
+				values := make([]any, len(columns))
+				destinations := make([]any, len(columns))
+				for index := range values {
+					destinations[index] = &values[index]
+				}
+				if err := rows.Scan(destinations...); err != nil {
+					_ = rows.Close()
+					return fmt.Errorf("scan SQLite restore table %s: %w", table, err)
+				}
+				if dialect == "postgres" {
+					convertSQLiteBooleanValues(table, columns, values)
+				}
+				if _, err := tx.ExecContext(ctx, statement, values...); err != nil {
+					_ = rows.Close()
+					return fmt.Errorf("seed %s row: %w", table, err)
+				}
+			}
+			rowErr := rows.Err()
+			if closeErr := rows.Close(); closeErr != nil && rowErr == nil {
+				rowErr = closeErr
+			}
+			if rowErr != nil {
+				return fmt.Errorf("read SQLite restore table %s: %w", table, rowErr)
+			}
+			if identity {
+				if _, err := tx.ExecContext(ctx, "SET IDENTITY_INSERT dbo."+remoteTable+" OFF"); err != nil {
+					return err
+				}
+			}
+			if dialect == "postgres" && hasIDColumn(ctx, source, table) {
+				query := "SELECT setval(pg_get_serial_sequence('" + remoteTable + "', 'id'), COALESCE(MAX(id), 1), COUNT(*) > 0) FROM " + table
+				if _, err := tx.ExecContext(ctx, query); err != nil {
+					return fmt.Errorf("advance PostgreSQL sequence for %s: %w", table, err)
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func hasIDColumn(ctx context.Context, source *sql.DB, table string) bool {
+	rows, err := source.QueryContext(ctx, "PRAGMA table_info("+table+")")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cid, notNull, primary int
+		var name, declared string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &declared, &notNull, &defaultValue, &primary); err != nil {
+			return false
+		}
+		if name == "id" {
+			return true
+		}
+	}
+	return false
+}
+
+func sqliteIdentityTable(table string) bool {
+	switch table {
+	case "rate_limit_events", "audit_log", "scheduler_history", "backups":
+		return true
+	default:
+		return false
+	}
+}
+
+func convertSQLiteBooleanValues(table string, columns []string, values []any) {
+	for index, column := range columns {
+		if (table == "pgp_key_metadata" && column == "revoked") || (table == "security_reports" && column == "cve_requested") {
+			if number, ok := values[index].(int64); ok {
+				values[index] = number != 0
+			}
+		}
+	}
+}
+
+func initializeGeneratedAppSecrets(ctx context.Context, tx queryExecutor) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, name := range []string{"installation_secret", "cookie_signing_key", "csrf_token_secret"} {
 		secret := make([]byte, 32)
@@ -478,14 +701,7 @@ func migrateCanonicalState(ctx context.Context, c queryExecutor) error {
 }
 
 func normalizeDatabaseDriver(driver string) string {
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case "", "sqlite", "sqlite2", "sqlite3":
-		return "sqlite"
-	case "libsql", "turso":
-		return "libsql"
-	default:
-		return strings.ToLower(strings.TrimSpace(driver))
-	}
+	return ResolveDialect(driver).Name
 }
 
 func libSQLURL(rawURL, token string) (string, error) {
@@ -499,6 +715,31 @@ func libSQLURL(rawURL, token string) (string, error) {
 		parsed.RawQuery = query.Encode()
 	}
 	return parsed.String(), nil
+}
+
+func mysqlDSN(raw string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme != "mysql" || parsed.Hostname() == "" {
+		return "", errors.New("server.database.url is invalid for MySQL or MariaDB; use mysql://user:password@host/database")
+	}
+	cfg := mysqlDriver.NewConfig()
+	cfg.User = parsed.User.Username()
+	cfg.Passwd, _ = parsed.User.Password()
+	cfg.Net = "tcp"
+	cfg.Addr = parsed.Host
+	cfg.DBName = strings.TrimPrefix(parsed.Path, "/")
+	cfg.ParseTime = true
+	cfg.Loc = time.UTC
+	for key, values := range parsed.Query() {
+		if len(values) == 0 {
+			continue
+		}
+		if cfg.Params == nil {
+			cfg.Params = make(map[string]string)
+		}
+		cfg.Params[key] = values[len(values)-1]
+	}
+	return cfg.FormatDSN(), nil
 }
 
 // Close closes the database connection
@@ -522,6 +763,7 @@ func Close() error {
 		localCache = nil
 		isSQLite := sqliteConn
 		sqliteConn = false
+		activeDialect = ""
 		localSQLitePath = ""
 		if cache != nil {
 			if err := cache.close(); err != nil {
@@ -729,7 +971,7 @@ func Read(ctx context.Context, fn func(context.Context, *sql.DB) error) error {
 
 // Write executes one short transaction and retries SQLite busy/locked failures
 // with bounded exponential backoff and jitter.
-func Write(ctx context.Context, fn func(*sql.Tx) error) error {
+func Write(ctx context.Context, fn func(Transaction) error) error {
 	caller := "unknown"
 	if pc, _, _, ok := runtime.Caller(1); ok {
 		if fn := runtime.FuncForPC(pc); fn != nil {
@@ -738,14 +980,36 @@ func Write(ctx context.Context, fn func(*sql.Tx) error) error {
 	}
 	mu.RLock()
 	writer := conn
+	dialect := activeDialect
 	mu.RUnlock()
 	if writer == nil {
 		return sql.ErrConnDone
 	}
-	return writeWithDB(ctx, writer, sqliteConn, caller, fn)
+	return writeWithDB(ctx, writer, dialect, caller, fn)
 }
 
-func writeWithDB(ctx context.Context, writer *sql.DB, isSQLite bool, caller string, fn func(*sql.Tx) error) error {
+func WriteBulk(ctx context.Context, fn func(Transaction) error) error {
+	mu.RLock()
+	writer := conn
+	dialect := activeDialect
+	mu.RUnlock()
+	if writer == nil {
+		return sql.ErrConnDone
+	}
+	bounded, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	tx, err := writer.BeginTx(bounded, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(dialectExecutor{queryExecutor: tx, dialect: dialect}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func writeWithDB(ctx context.Context, writer *sql.DB, dialect, caller string, fn func(Transaction) error) error {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
@@ -755,13 +1019,13 @@ func writeWithDB(ctx context.Context, writer *sql.DB, isSQLite bool, caller stri
 		tx, beginErr := writer.BeginTx(ctx, nil)
 		if beginErr != nil {
 			err = beginErr
-		} else if callbackErr := fn(tx); callbackErr != nil {
+		} else if callbackErr := fn(dialectExecutor{queryExecutor: tx, dialect: dialect}); callbackErr != nil {
 			_ = tx.Rollback()
 			err = callbackErr
 		} else {
 			err = tx.Commit()
 		}
-		busy := isSQLite && isSQLiteBusy(err)
+		busy := isRetryableWriteError(err, dialect)
 		hadBusy = hadBusy || busy
 		if !busy || attempt == 4 {
 			waited := time.Since(started)
@@ -813,14 +1077,6 @@ func isCriticalWriteError(err error) bool {
 		}
 	}
 	return false
-}
-
-func isSQLiteBusy(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "sqlite_busy") || strings.Contains(message, "sqlite_locked") || strings.Contains(message, "database is locked") || strings.Contains(message, "database table is locked")
 }
 
 // ConnectionStats reports the current database pool state for operational
@@ -891,7 +1147,11 @@ func migrateSchema(ctx context.Context, c queryExecutor) error {
 				return err
 			}
 			if !exists {
-				if _, err := c.ExecContext(ctx, "ALTER TABLE security_reports ADD COLUMN "+column.name+" "+column.definition); err != nil {
+				statement := addColumnStatement(activeDialect, "security_reports", column.name, column.definition)
+				if _, err := c.ExecContext(ctx, statement); err != nil {
+					if isColumnExistsError(err, activeDialect) {
+						continue
+					}
 					return err
 				}
 			}
@@ -923,8 +1183,13 @@ func migrateSchemaData(ctx context.Context, c queryExecutor) error {
 			return err
 		}
 	}
-	_, err = c.ExecContext(ctx, `UPDATE security_reports SET updated_at = COALESCE(NULLIF(updated_at, ''), created_at, CURRENT_TIMESTAMP)
-		WHERE updated_at IS NULL OR updated_at = ''`)
+	query := `UPDATE security_reports SET updated_at = COALESCE(NULLIF(updated_at, ''), created_at, CURRENT_TIMESTAMP)
+		WHERE updated_at IS NULL OR updated_at = ''`
+	if activeDialect == "postgres" || activeDialect == "mysql" || activeDialect == "mssql" {
+		query = `UPDATE security_reports SET updated_at = COALESCE(updated_at, created_at, CURRENT_TIMESTAMP)
+			WHERE updated_at IS NULL`
+	}
+	_, err = c.ExecContext(ctx, rewriteDialectQuery(query, activeDialect))
 	return err
 }
 
@@ -941,31 +1206,21 @@ func addSchemaColumns(ctx context.Context, c queryExecutor) error {
 			return err
 		}
 	}
+	if activeDialect == "mysql" {
+		if err := ensureColumn(ctx, c, "api_tokens", "active_primary_owner", "VARCHAR(191) GENERATED ALWAYS AS (CASE WHEN kind = 'primary' AND revoked_at IS NULL THEN owner_id ELSE NULL END) STORED"); err != nil {
+			return err
+		}
+	}
 	idType, err := columnExists(ctx, c, "api_tokens", "public_id")
 	if err != nil {
 		return err
 	}
 	if !idType {
-		rows, err := c.QueryContext(ctx, "PRAGMA table_info(api_tokens)")
+		declaredType, exists, err := columnType(ctx, c, "api_tokens", "id")
 		if err != nil {
 			return err
 		}
-		integerID := false
-		for rows.Next() {
-			var ordinal, notNull, primaryKey int
-			var name, declaredType string
-			var defaultValue sql.NullString
-			if err := rows.Scan(&ordinal, &name, &declaredType, &notNull, &defaultValue, &primaryKey); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			if name == "id" && strings.EqualFold(strings.TrimSpace(declaredType), "INTEGER") {
-				integerID = true
-			}
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
+		integerID := exists && (strings.EqualFold(strings.TrimSpace(declaredType), "INTEGER") || strings.EqualFold(strings.TrimSpace(declaredType), "INT"))
 		if integerID {
 			if err := ensureColumn(ctx, c, "api_tokens", "public_id", "TEXT"); err != nil {
 				return err
@@ -978,29 +1233,122 @@ func addSchemaColumns(ctx context.Context, c queryExecutor) error {
 // columnExists reports whether the named column is present on the table. A
 // missing table yields false with no error.
 func columnExists(ctx context.Context, c queryExecutor, table, column string) (bool, error) {
-	rows, err := c.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var (
-			cid, notnull, pk int
-			name, ctype      string
-			dfltValue        sql.NullString
-		)
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dfltValue, &pk); err != nil {
+	if activeDialect == "" || activeDialect == "sqlite" || activeDialect == "libsql" {
+		rows, err := c.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+		if err != nil {
 			return false, err
 		}
-		if name == column {
-			return true, rows.Err()
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var ordinal, notNull, primaryKey int
+			var name, columnType string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&ordinal, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+				return false, err
+			}
+			if name == column {
+				return true, rows.Err()
+			}
+		}
+		return false, rows.Err()
+	}
+	query := "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ? AND COLUMN_NAME = ?"
+	switch activeDialect {
+	case "postgres":
+		query += " AND TABLE_SCHEMA = CURRENT_SCHEMA()"
+	case "mysql":
+		query += " AND TABLE_SCHEMA = DATABASE()"
+	case "mssql":
+		query += " AND TABLE_SCHEMA = SCHEMA_NAME()"
+	default:
+		return false, fmt.Errorf("column introspection is not implemented for database driver %q", activeDialect)
+	}
+	var count int
+	if err := c.QueryRowContext(ctx, query, serverObjectName(table, true), column).Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func remoteDatabaseHasData(ctx context.Context, c queryExecutor, dialect string) (bool, error) {
+	tables := []string{
+		"rate_limits", "rate_limit_events", "audit_log", "scheduler_tasks", "scheduler_history",
+		"server_scheduler_state", "backups", "ip_blocks", "app_secrets", "server_stats",
+		"server_stat_hours", "pgp_key_metadata", "security_reports", "security_thanks", "owners", "api_tokens",
+	}
+	for _, table := range tables {
+		var exists int
+		query := "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = ?"
+		switch dialect {
+		case "postgres":
+			query += " AND TABLE_SCHEMA = CURRENT_SCHEMA()"
+		case "mysql":
+			query += " AND TABLE_SCHEMA = DATABASE()"
+		case "mssql":
+			query += " AND TABLE_SCHEMA = SCHEMA_NAME()"
+		case "libsql":
+			query = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
+		default:
+			return false, fmt.Errorf("database state inspection is not implemented for %q", dialect)
+		}
+		if err := c.QueryRowContext(ctx, query, serverObjectName(table, true)).Scan(&exists); err != nil {
+			return false, err
+		}
+		if exists == 0 {
+			continue
+		}
+		var count int64
+		if err := c.QueryRowContext(ctx, rewriteDialectQuery("SELECT COUNT(*) FROM "+table, dialect)).Scan(&count); err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
 		}
 	}
-	return false, rows.Err()
+	return false, nil
+}
+
+func columnType(ctx context.Context, c queryExecutor, table, column string) (string, bool, error) {
+	if activeDialect == "" || activeDialect == "sqlite" || activeDialect == "libsql" {
+		rows, err := c.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", table))
+		if err != nil {
+			return "", false, err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var ordinal, notNull, primaryKey int
+			var name, declaredType string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&ordinal, &name, &declaredType, &notNull, &defaultValue, &primaryKey); err != nil {
+				return "", false, err
+			}
+			if name == column {
+				return declaredType, true, rows.Err()
+			}
+		}
+		return "", false, rows.Err()
+	}
+	query := "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ? AND COLUMN_NAME = ?"
+	switch activeDialect {
+	case "postgres":
+		query += " AND TABLE_SCHEMA = CURRENT_SCHEMA()"
+	case "mysql":
+		query += " AND TABLE_SCHEMA = DATABASE()"
+	case "mssql":
+		query += " AND TABLE_SCHEMA = SCHEMA_NAME()"
+	default:
+		return "", false, fmt.Errorf("column introspection is not implemented for database driver %q", activeDialect)
+	}
+	var declaredType string
+	err := c.QueryRowContext(ctx, query, serverObjectName(table, true), column).Scan(&declaredType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return declaredType, err == nil, err
 }
 
 func createSchema(ctx context.Context, c queryExecutor) error {
-	_, err := c.ExecContext(ctx, `
+	schema := `
 CREATE TABLE IF NOT EXISTS rate_limits (
     key          TEXT PRIMARY KEY,
     count        INTEGER NOT NULL DEFAULT 1,
@@ -1146,8 +1494,18 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     revoked_at     INTEGER,
     revoked_reason TEXT
 );
-`)
-	return err
+`
+	for _, statement := range strings.Split(schema, ";") {
+		statement = strings.TrimSpace(statement)
+		if statement == "" {
+			continue
+		}
+		mappedStatement := rewriteDialectQuery(statement, activeDialect)
+		if _, err := c.ExecContext(ctx, mappedStatement); err != nil {
+			return fmt.Errorf("%s: %w", mappedStatement, err)
+		}
+	}
+	return nil
 }
 
 func createSchemaIndexes(ctx context.Context, c queryExecutor) error {
@@ -1173,6 +1531,14 @@ func createSchemaIndexes(ctx context.Context, c queryExecutor) error {
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_security_thanks_tracking_id ON security_thanks(tracking_id)",
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_app_secrets_name ON app_secrets(name) WHERE name IS NOT NULL",
 	}
+	if activeDialect == "mysql" {
+		for index, statement := range statements {
+			if strings.Contains(statement, "idx_api_tokens_primary") {
+				statements[index] = "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_primary ON api_tokens(active_primary_owner)"
+				break
+			}
+		}
+	}
 	publicID, err := columnExists(ctx, c, "api_tokens", "public_id")
 	if err != nil {
 		return err
@@ -1181,11 +1547,67 @@ func createSchemaIndexes(ctx context.Context, c queryExecutor) error {
 		statements = append(statements, "CREATE UNIQUE INDEX IF NOT EXISTS idx_api_tokens_public_id ON api_tokens(public_id)")
 	}
 	for _, statement := range statements {
-		if _, err := c.ExecContext(ctx, statement); err != nil {
+		if err := ensureSchemaIndex(ctx, c, statement); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func ensureSchemaIndex(ctx context.Context, c queryExecutor, statement string) error {
+	if activeDialect == "" || activeDialect == "sqlite" || activeDialect == "libsql" {
+		_, err := c.ExecContext(ctx, statement)
+		return err
+	}
+	fields := strings.Fields(statement)
+	indexPosition := 2
+	if len(fields) > 1 && strings.EqualFold(fields[1], "UNIQUE") {
+		indexPosition = 3
+	}
+	if len(fields) <= indexPosition+2 || !strings.EqualFold(fields[indexPosition], "IF") || !strings.EqualFold(fields[indexPosition+1], "NOT") || !strings.EqualFold(fields[indexPosition+2], "EXISTS") {
+		return errors.New("database schema contains an unrecognized index statement")
+	}
+	indexName := strings.Trim(fields[indexPosition+3], "`\"[]")
+	if len(fields) <= indexPosition+4 || !strings.EqualFold(fields[indexPosition+4], "ON") {
+		return errors.New("database schema contains an unrecognized index target")
+	}
+	tableToken := strings.TrimSuffix(fields[indexPosition+5], ";")
+	tableName, _, _ := strings.Cut(tableToken, "(")
+	tableName = strings.Trim(tableName, "`\"[]")
+	if tableName == "" || indexName == "" {
+		return errors.New("database schema contains an empty index name or table")
+	}
+	indexName = serverObjectName(indexName, true)
+	tableName = serverObjectName(tableName, true)
+	var query string
+	switch activeDialect {
+	case "postgres":
+		query = "SELECT COUNT(*) FROM pg_indexes WHERE schemaname = CURRENT_SCHEMA() AND indexname = ?"
+	case "mysql":
+		query = "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name = ? AND table_name = ?"
+	case "mssql":
+		query = "SELECT COUNT(*) FROM sys.indexes WHERE name = ? AND object_id = OBJECT_ID(?)"
+	default:
+		return fmt.Errorf("index idempotency is not implemented for database driver %q", activeDialect)
+	}
+	var count int
+	if activeDialect == "postgres" {
+		if err := c.QueryRowContext(ctx, query, indexName).Scan(&count); err != nil {
+			return err
+		}
+	} else if activeDialect == "mysql" {
+		if err := c.QueryRowContext(ctx, query, indexName, tableName).Scan(&count); err != nil {
+			return err
+		}
+	} else if err := c.QueryRowContext(ctx, query, indexName, "dbo."+tableName).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	plainStatement := strings.Replace(statement, " IF NOT EXISTS", "", 1)
+	_, err := c.ExecContext(ctx, plainStatement)
+	return err
 }
 
 func ensureColumn(ctx context.Context, c queryExecutor, table, column, definition string) error {
@@ -1193,38 +1615,26 @@ func ensureColumn(ctx context.Context, c queryExecutor, table, column, definitio
 	if err != nil || exists {
 		return err
 	}
-	_, err = c.ExecContext(ctx, `ALTER TABLE `+table+` ADD COLUMN `+column+` `+definition)
+	_, err = c.ExecContext(ctx, addColumnStatement(activeDialect, table, column, definition))
+	if isColumnExistsError(err, activeDialect) {
+		return nil
+	}
 	return err
 }
 
 func migrateOwnerTokenPublicIDs(ctx context.Context, c queryExecutor) (string, error) {
-	rows, err := c.QueryContext(ctx, "PRAGMA table_info(api_tokens)")
+	idType, exists, err := columnType(ctx, c, "api_tokens", "id")
 	if err != nil {
 		return "", err
 	}
-	idType := ""
-	for rows.Next() {
-		var ordinal, notNull, primaryKey int
-		var name, declaredType string
-		var defaultValue sql.NullString
-		if err := rows.Scan(&ordinal, &name, &declaredType, &notNull, &defaultValue, &primaryKey); err != nil {
-			_ = rows.Close()
-			return "", err
-		}
-		if name == "id" {
-			idType = strings.ToUpper(strings.TrimSpace(declaredType))
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return "", err
-	}
-	if idType == "" {
+	idType = strings.ToUpper(strings.TrimSpace(idType))
+	if !exists {
 		return "", errors.New("api_tokens.id column is missing")
 	}
-	if idType != "INTEGER" {
+	if idType != "INTEGER" && idType != "INT" {
 		return "id", nil
 	}
-	rows, err = c.QueryContext(ctx, "SELECT id FROM api_tokens WHERE public_id IS NULL OR public_id = '' ORDER BY id")
+	rows, err := c.QueryContext(ctx, "SELECT id FROM api_tokens WHERE public_id IS NULL OR public_id = '' ORDER BY id")
 	if err != nil {
 		return "", err
 	}
@@ -1311,7 +1721,7 @@ func InstallationSecret() ([]byte, error) {
 	candidate := base64.StdEncoding.EncodeToString(secret)
 	writeContext, writeCancel := writeCtx()
 	defer writeCancel()
-	if err := Write(writeContext, func(tx *sql.Tx) error {
+	if err := Write(writeContext, func(tx Transaction) error {
 		_, err := tx.ExecContext(writeContext, "INSERT INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(name) DO NOTHING", "installation_secret", candidate, time.Now().UTC().Format(time.RFC3339))
 		return err
 	}); err != nil {
@@ -1403,7 +1813,7 @@ func RotateInstallationSecret(next []byte, now time.Time) error {
 	encodedNext := base64.StdEncoding.EncodeToString(next)
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		var current string
 		if err := tx.QueryRowContext(ctx, "SELECT value FROM app_secrets WHERE name = ?", "installation_secret").Scan(&current); err != nil {
 			return err
@@ -1457,7 +1867,7 @@ func SaveSecurityReport(trackingID, securityID, tokenHash string, bodyEnc []byte
 	if creditName != "" {
 		storedCreditName = creditName
 	}
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO security_reports
 	(tracking_id, security_id, token_hash, body_enc, body_alg, contact_enc, severity, component, credit_pref, credit_name, cve_requested)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, trackingID, securityID, tokenHash, bodyEnc, bodyAlg, contactEnc, severity, component, creditPref, storedCreditName, cveRequested)
@@ -1472,7 +1882,7 @@ func ClaimSecurityReportStatus(trackingID, tokenHash, utcDay string) (string, st
 	defer cancel()
 	var status, comment, disclosureDate, lastDay string
 	var closedAt sql.NullTime
-	err := Write(ctx, func(tx *sql.Tx) error {
+	err := Write(ctx, func(tx Transaction) error {
 		if err := tx.QueryRowContext(ctx, `SELECT status, researcher_comment, disclosure_date, COALESCE(token_last_used, ''), closed_at
 FROM security_reports WHERE tracking_id = ? AND token_hash = ?`, trackingID, tokenHash).Scan(&status, &comment, &disclosureDate, &lastDay, &closedAt); err != nil {
 			return err

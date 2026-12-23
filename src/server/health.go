@@ -18,6 +18,7 @@ import (
 	displayformat "github.com/apimgr/gitignore/src/common/format"
 	"github.com/apimgr/gitignore/src/common/httputil"
 	"github.com/apimgr/gitignore/src/common/i18n"
+	"github.com/apimgr/gitignore/src/config"
 	"github.com/apimgr/gitignore/src/cve"
 	"github.com/apimgr/gitignore/src/db"
 	"github.com/apimgr/gitignore/src/template"
@@ -31,18 +32,21 @@ import (
 type HealthResponse struct {
 	Project ProjectInfo `json:"project"`
 
-	Status         string             `json:"status"`
-	PendingRestart bool               `json:"pending_restart,omitempty"`
-	RestartReason  []string           `json:"restart_reason,omitempty"`
-	Maintenance    *MaintenanceHealth `json:"maintenance,omitempty"`
+	Status          string             `json:"status"`
+	PendingRestart  bool               `json:"pending_restart,omitempty"`
+	RestartReason   []string           `json:"restart_reason,omitempty"`
+	DegradedReasons []string           `json:"degraded_reasons,omitempty"`
+	Maintenance     *MaintenanceHealth `json:"maintenance,omitempty"`
 
 	Version   string    `json:"version"`
 	GoVersion string    `json:"go_version"`
 	Build     BuildInfo `json:"build"`
 
-	Uptime    string    `json:"uptime"`
-	Mode      string    `json:"mode"`
-	Timestamp time.Time `json:"timestamp"`
+	Uptime     string    `json:"uptime"`
+	Mode       string    `json:"mode"`
+	DBType     string    `json:"db_type"`
+	DBLocality string    `json:"db_locality"`
+	Timestamp  time.Time `json:"timestamp"`
 
 	Features FeaturesInfo `json:"features"`
 	Checks   ChecksInfo   `json:"checks"`
@@ -62,7 +66,7 @@ type SelfHealingHealth struct {
 	Enabled   bool       `json:"enabled"`
 	Exhausted bool       `json:"exhausted"`
 	Attempts  int        `json:"attempts"`
-	Last      *time.Time `json:"last_attempt,omitempty"`
+	Last      *time.Time `json:"last_attempt"`
 	Next      *time.Time `json:"next_attempt"`
 }
 
@@ -81,9 +85,15 @@ type BuildInfo struct {
 
 // FeaturesInfo reports non-negotiable public features (AI.md PARTS 19, 31).
 type FeaturesInfo struct {
-	Tor   TorInfo `json:"tor"`
-	I2P   I2PInfo `json:"i2p"`
-	GeoIP bool    `json:"geoip"`
+	Tor   TorInfo   `json:"tor"`
+	I2P   I2PInfo   `json:"i2p"`
+	GeoIP string    `json:"geoip"`
+	Cache CacheInfo `json:"cache"`
+}
+
+// CacheInfo reports whether rate limits are using in-process fallback counters.
+type CacheInfo struct {
+	Fallback bool `json:"fallback"`
 }
 
 // TorInfo reports the Tor hidden-service state (AI.md PART 31).
@@ -248,7 +258,7 @@ func (s *Server) RefreshHealth() error {
 func (s *Server) refreshHealthCore() {
 	cacheStatus := "ok"
 	if !db.RateLimitCacheHealthy() {
-		cacheStatus = "degraded"
+		cacheStatus = "error"
 	}
 	checks := ChecksInfo{
 		Database:  okError(db.Probe(context.Background()) == nil),
@@ -310,6 +320,9 @@ func (s *Server) buildHealthResponse() HealthResponse {
 			Description: s.currentConfig().Server.Branding.Description,
 		}
 		resp.Mode = s.currentConfig().Server.Mode
+		dialect := db.ResolveDialect(s.currentConfig().Server.Database.Driver)
+		resp.DBType = dialect.Name
+		resp.DBLocality = dialect.Locality
 	}
 	if resp.Project.Name == "" {
 		resp.Project.Name = "gitignore"
@@ -322,11 +335,16 @@ func (s *Server) buildHealthResponse() HealthResponse {
 	resp.GoVersion = runtime.Version()
 	resp.Build = BuildInfo{Commit: s.config.Commit, Date: s.config.BuildDate}
 	resp.Uptime = formatUptime(time.Since(s.startTime))
-	resp.Timestamp = time.Now().UTC()
+	resp.Timestamp = time.Now().UTC().Truncate(time.Second)
 
 	resp.Features = s.healthFeatures()
 	resp.Checks = s.healthChecks(resp.Features.Tor, resp.Features.I2P)
+	resp.Features.Cache.Fallback = resp.Checks.Cache == "error"
 	resp.Status = overallStatus(resp.Checks)
+	resp.DegradedReasons = config.HealthDegradedReasons()
+	if resp.Status == "healthy" && len(resp.DegradedReasons) > 0 {
+		resp.Status = "degraded"
+	}
 	if s.config != nil && s.config.MaintenanceState != nil {
 		resp.Maintenance = maintenanceHealth(s.config.MaintenanceState.Snapshot())
 		if resp.Maintenance != nil {
@@ -346,12 +364,13 @@ func (s *Server) buildHealthResponse() HealthResponse {
 	return resp
 }
 
+func normalizedHealthDatabaseType(driver string) string {
+	return db.ResolveDialect(driver).Name
+}
+
 // healthFeatures reports Tor and GeoIP feature state (AI.md PARTS 19, 31).
 func (s *Server) healthFeatures() FeaturesInfo {
-	var f FeaturesInfo
-	if s.config != nil && s.currentConfig() != nil {
-		f.GeoIP = s.currentConfig().Server.GeoIP.Enabled
-	}
+	f := FeaturesInfo{GeoIP: "active"}
 
 	configuredBinary := ""
 	dataDir := ""
@@ -495,7 +514,11 @@ func (s *Server) writeHealthText(w http.ResponseWriter, resp HealthResponse) {
 	fmt.Fprintf(&b, "project.description: %s\n\n", resp.Project.Description)
 
 	b.WriteString("# 2. Status\n")
-	fmt.Fprintf(&b, "status: %s\n\n", resp.Status)
+	fmt.Fprintf(&b, "status: %s\n", resp.Status)
+	for _, reason := range resp.DegradedReasons {
+		fmt.Fprintf(&b, "degraded_reasons: %s\n", reason)
+	}
+	b.WriteByte('\n')
 
 	b.WriteString("# 3. Version & Build (PART 7)\n")
 	fmt.Fprintf(&b, "version: %s\n", resp.Version)
@@ -506,6 +529,8 @@ func (s *Server) writeHealthText(w http.ResponseWriter, resp HealthResponse) {
 	b.WriteString("# 4. Runtime (PART 6)\n")
 	fmt.Fprintf(&b, "uptime: %s\n", resp.Uptime)
 	fmt.Fprintf(&b, "mode: %s\n", resp.Mode)
+	fmt.Fprintf(&b, "db_type: %s\n", resp.DBType)
+	fmt.Fprintf(&b, "db_locality: %s\n", resp.DBLocality)
 	fmt.Fprintf(&b, "timestamp: %s\n\n", resp.Timestamp.Format(time.RFC3339))
 
 	b.WriteString("# 5. Features - NON-NEGOTIABLE only (show actual status)\n")
@@ -523,7 +548,8 @@ func (s *Server) writeHealthText(w http.ResponseWriter, resp HealthResponse) {
 		b.WriteString(" " + resp.Features.I2P.Hostname)
 	}
 	b.WriteString("\n")
-	fmt.Fprintf(&b, "features.geoip: %t\n\n", resp.Features.GeoIP)
+	fmt.Fprintf(&b, "features.geoip: %s\n", resp.Features.GeoIP)
+	fmt.Fprintf(&b, "features.cache.fallback: %t\n\n", resp.Features.Cache.Fallback)
 
 	b.WriteString("# 6. Checks\n")
 	fmt.Fprintf(&b, "checks.database: %s\n", resp.Checks.Database)
@@ -570,11 +596,16 @@ func (s *Server) writeHealthFrontendText(w http.ResponseWriter, r *http.Request,
 	}
 	fmt.Fprintf(&b, "%s\n\n", title)
 	fmt.Fprintf(&b, "%s:    %s\n", t("field.status"), t("status."+resp.Status))
+	for _, reason := range resp.DegradedReasons {
+		fmt.Fprintf(&b, "degraded_reasons: %s\n", reason)
+	}
 	fmt.Fprintf(&b, "%s:   %s\n", t("field.version"), resp.Version)
 	fmt.Fprintf(&b, "%s:     %s (%s)\n", t("field.build"), resp.Build.Commit, humanTimestampString(lang, resp.Build.Date))
 	fmt.Fprintf(&b, "%s:        %s\n", t("field.go_version"), resp.GoVersion)
 	fmt.Fprintf(&b, "%s:    %s\n", t("field.uptime"), displayformat.Duration(time.Since(s.startTime), lang))
 	fmt.Fprintf(&b, "%s:      %s\n", t("field.mode"), t("mode."+resp.Mode))
+	fmt.Fprintf(&b, "db_type: %s\n", resp.DBType)
+	fmt.Fprintf(&b, "db_locality: %s\n", resp.DBLocality)
 	fmt.Fprintf(&b, "%s:    %s\n", t("field.checked"), humanTimestamp(lang, resp.Timestamp))
 
 	fmt.Fprintf(&b, "%s\n", t("section.features"))
@@ -588,7 +619,8 @@ func (s *Server) writeHealthFrontendText(w http.ResponseWriter, r *http.Request,
 		fmt.Fprintf(&b, " - %s", resp.Features.I2P.Hostname)
 	}
 	b.WriteByte('\n')
-	fmt.Fprintf(&b, "  %s:   %s\n\n", t("feature.geoip"), translatedBool(lang, resp.Features.GeoIP))
+	fmt.Fprintf(&b, "  %s:   %s\n", t("feature.geoip"), resp.Features.GeoIP)
+	fmt.Fprintf(&b, "  %s:   %t\n\n", t("check.cache"), resp.Features.Cache.Fallback)
 
 	fmt.Fprintf(&b, "%s\n", t("section.checks"))
 	fmt.Fprintf(&b, "  %-19s %s\n", t("check.database"), translatedCheckState(lang, resp.Checks.Database))

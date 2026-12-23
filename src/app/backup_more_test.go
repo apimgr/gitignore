@@ -5,7 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"database/sql"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ func TestPrepareBackupSourcesExportsAppSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Write(context.Background(), func(tx *sql.Tx) error {
+	if err := db.Write(context.Background(), func(tx db.Transaction) error {
 		_, err := tx.Exec("INSERT OR REPLACE INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?)", "installation_secret", "encoded-secret", "now")
 		return err
 	}); err != nil {
@@ -206,11 +207,54 @@ func TestVerifyBackupPGPDecryptsArchivedKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectBackupSources: %v", err)
 	}
-	archive, err := buildBackupArchive(sources, false)
+	archive, err := buildBackupArchive(sources, false, "sqlite")
 	if err != nil {
 		t.Fatalf("buildBackupArchive: %v", err)
 	}
 	backupFile := filepath.Join(t.TempDir(), "backup.tar.gz")
+	if err := os.WriteFile(backupFile, archive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyBackupPGP(backupFile, ""); err != nil {
+		t.Fatalf("verifyBackupPGP: %v", err)
+	}
+}
+
+func TestVerifyBackupPGPUsesRemoteAppSecrets(t *testing.T) {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		t.Fatal(err)
+	}
+	pair, err := pgp.Generate("Test Security <security@example.test>", secret)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	directory := t.TempDir()
+	securityDir := filepath.Join(directory, "security")
+	if err := os.MkdirAll(securityDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(securityDir, pgpPublicFilename), []byte(pair.PublicKey), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(securityDir, pgpPrivateFilename), pair.EncryptedPrivateKey, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(directory, "app_secrets.json")
+	secretData := []byte("[{\"name\":\"installation_secret\",\"value\":\"" + base64.StdEncoding.EncodeToString(secret) + "\"}]\n")
+	if err := os.WriteFile(secretPath, secretData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sources := []backupSource{
+		{archivePath: "security/pgp.pub.asc", diskPath: filepath.Join(securityDir, pgpPublicFilename)},
+		{archivePath: "security/pgp.priv.asc.enc", diskPath: filepath.Join(securityDir, pgpPrivateFilename)},
+		{archivePath: "app_secrets.json", diskPath: secretPath},
+	}
+	archive, err := buildBackupArchive(sources, false, "postgres")
+	if err != nil {
+		t.Fatalf("buildBackupArchive: %v", err)
+	}
+	backupFile := filepath.Join(t.TempDir(), "remote-backup.tar.gz")
 	if err := os.WriteFile(backupFile, archive, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +400,7 @@ func TestVerifyBackupFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		sources := []backupSource{{archivePath: "server.yml", diskPath: cfg}}
-		archive, err := buildBackupArchive(sources, false)
+		archive, err := buildBackupArchive(sources, false, "sqlite")
 		if err != nil {
 			t.Fatalf("buildBackupArchive: %v", err)
 		}

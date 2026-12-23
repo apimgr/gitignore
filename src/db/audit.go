@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"time"
 
@@ -38,7 +37,7 @@ func AppendAuditEntry(entry audit.Entry) error {
 	if entry.Result == "success" {
 		success = 1
 	}
-	return Write(context.Background(), func(tx *sql.Tx) error {
+	return Write(context.Background(), func(tx Transaction) error {
 		_, err := tx.Exec(`INSERT INTO audit_log(timestamp, level, category, action, actor_ip, target_type, target_id, details, success)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, stamp.UTC().Unix(), level, entry.Category, entry.Event,
 			nullableAuditValue(entry.Actor.IP), nullableTargetType(entry.Target), nullableTargetID(entry.Target), details, success)

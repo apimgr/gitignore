@@ -45,7 +45,7 @@ func reconcileDNSCredentialState(provider, encryptionKey string, credentials map
 		return nil
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	return db.Write(context.Background(), func(tx *sql.Tx) error {
+	return db.Write(context.Background(), func(tx db.Transaction) error {
 		if _, err := tx.Exec("DELETE FROM app_secrets WHERE name = ?", "dns_validated_at"); err != nil {
 			return err
 		}

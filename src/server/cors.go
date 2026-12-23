@@ -7,9 +7,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 )
 
-var corsAllowedMethods = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+var corsRouteMethods = []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
 var corsAllowedHeaders = "Content-Type, Accept, X-Requested-With, Authorization, X-CSRF-Token, X-XSRF-Token, MCP-Protocol-Version, Mcp-Method, Mcp-Name"
 
 const (
@@ -37,7 +39,7 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		}
 		if r.Method == http.MethodOptions {
 			if allowed {
-				w.Header().Set("Access-Control-Allow-Methods", corsAllowedMethods)
+				w.Header().Set("Access-Control-Allow-Methods", s.corsMethodsForPath(r.URL.Path))
 				w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
 				if maxAge > 0 {
 					w.Header().Set("Access-Control-Max-Age", strconv.Itoa(maxAge))
@@ -48,6 +50,17 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) corsMethodsForPath(path string) string {
+	methods := make([]string, 0, len(corsRouteMethods)+1)
+	for _, method := range corsRouteMethods {
+		if s.router.Match(chi.NewRouteContext(), method, path) {
+			methods = append(methods, method)
+		}
+	}
+	methods = append(methods, http.MethodOptions)
+	return strings.Join(methods, ", ")
 }
 
 func (s *Server) corsOriginAllowed(r *http.Request, origin string) (allowed, wildcard, credentials bool, maxAge int) {

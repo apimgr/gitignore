@@ -28,7 +28,8 @@ var hotCounters = struct {
 
 func loadRateLimitEvents(ctx context.Context, reader *sql.DB) error {
 	cutoff := time.Now().UTC().Add(-time.Hour).UnixMilli()
-	rows, err := reader.QueryContext(ctx, "SELECT key, occurred_at FROM rate_limit_events WHERE occurred_at > ? ORDER BY key, occurred_at", cutoff)
+	query := rewriteDialectQuery("SELECT key, occurred_at FROM rate_limit_events WHERE occurred_at > ? ORDER BY key, occurred_at", activeDialect)
+	rows, err := reader.QueryContext(ctx, query, cutoff)
 	if err != nil {
 		return err
 	}
@@ -53,7 +54,8 @@ func loadRateLimitEvents(ctx context.Context, reader *sql.DB) error {
 }
 
 func loadHotTokenUses(ctx context.Context, reader *sql.DB) error {
-	rows, err := reader.QueryContext(ctx, "SELECT "+ownerTokenIDColumn+", COALESCE(last_used_at, 0) FROM api_tokens")
+	query := rewriteDialectQuery("SELECT "+ownerTokenIDColumn+", COALESCE(last_used_at, 0) FROM api_tokens", activeDialect)
+	rows, err := reader.QueryContext(ctx, query)
 	if err != nil {
 		return err
 	}
@@ -274,7 +276,7 @@ func FlushHotCounters(ctx context.Context) error {
 	}
 	for start := 0; start < len(flat); start += 500 {
 		end := min(start+500, len(flat))
-		err := Write(ctx, func(tx *sql.Tx) error {
+		err := Write(ctx, func(tx Transaction) error {
 			for _, item := range flat[start:end] {
 				if _, err := tx.Exec("INSERT INTO rate_limit_events(key, occurred_at) VALUES (?, ?)", item.key, item.occurred); err != nil {
 					return err
@@ -292,7 +294,7 @@ func FlushHotCounters(ctx context.Context) error {
 	}
 	for start := 0; start < len(ids); start += 500 {
 		end := min(start+500, len(ids))
-		err := Write(ctx, func(tx *sql.Tx) error {
+		err := Write(ctx, func(tx Transaction) error {
 			for _, id := range ids[start:end] {
 				stamp := tokenBatch[id]
 				if _, err := tx.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE `+ownerTokenIDColumn+` = ? AND revoked_at IS NULL

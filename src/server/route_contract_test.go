@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -153,6 +154,15 @@ func TestProjectAPIRouteContract(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("walk router: %v", err)
 	}
+	for route := range registered {
+		if !strings.HasPrefix(route, http.MethodGet+" ") {
+			continue
+		}
+		headRoute := http.MethodHead + strings.TrimPrefix(route, http.MethodGet)
+		if _, ok := registered[headRoute]; !ok {
+			t.Errorf("GET route %q has no matching HEAD route", route)
+		}
+	}
 
 	openAPI, ok := server.openAPISpec(httptest.NewRequest("GET", "http://example.test/", nil))["paths"].(map[string]interface{})
 	if !ok {
@@ -183,6 +193,70 @@ func TestProjectAPIRouteContract(t *testing.T) {
 		if _, ok := generated[route]; !ok {
 			t.Errorf("IDEA.md route %q is missing from generated OpenAPI", route)
 		}
+	}
+}
+
+func TestHeadRoutesMatchGetStatusAndRepresentationHeaders(t *testing.T) {
+	templates, err := template.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{config: &ServerOptions{Templates: templates, Cfg: config.DefaultConfig()}, router: chi.NewRouter()}
+	server.setupRoutes()
+
+	checked := make(map[string]bool)
+	err = chi.Walk(server.router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if method != http.MethodGet {
+			return nil
+		}
+		path := strings.ReplaceAll(route, "{api_version}", server.apiVersion())
+		path = contractParameter.ReplaceAllString(path, "head-test")
+		path = strings.ReplaceAll(path, "*", "")
+		if path == "" {
+			path = "/"
+		}
+		if checked[path] {
+			return nil
+		}
+		checked[path] = true
+		get := httptest.NewRecorder()
+		server.router.ServeHTTP(get, httptest.NewRequest(http.MethodGet, path, nil))
+		head := httptest.NewRecorder()
+		server.router.ServeHTTP(head, httptest.NewRequest(http.MethodHead, path, nil))
+		if head.Code != get.Code {
+			t.Errorf("HEAD %s status = %d, GET status = %d", path, head.Code, get.Code)
+		}
+		for _, name := range []string{"Content-Type", "Cache-Control", "ETag", "Location", "WWW-Authenticate", "Allow"} {
+			if got, want := head.Header().Values(name), get.Header().Values(name); !reflect.DeepEqual(got, want) {
+				t.Errorf("HEAD %s %s = %q, GET = %q", path, name, got, want)
+			}
+		}
+		if head.Body.Len() != 0 {
+			t.Errorf("HEAD %s returned a body of %d bytes", path, head.Body.Len())
+		}
+		if cookies := head.Header().Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("HEAD %s set cookies: %q", path, cookies)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk router: %v", err)
+	}
+
+	for _, path := range []string{"/server/preferences/sync/import?theme=light", "/api/v1/server/preferences/sync/import?theme=light"} {
+		head := httptest.NewRecorder()
+		server.router.ServeHTTP(head, httptest.NewRequest(http.MethodHead, path, nil))
+		if cookies := head.Header().Values("Set-Cookie"); len(cookies) != 0 {
+			t.Errorf("HEAD %s set preference cookies: %q", path, cookies)
+		}
+	}
+	headContact := httptest.NewRecorder()
+	server.router.ServeHTTP(headContact, httptest.NewRequest(http.MethodHead, "/server/contact?type=abuse", nil))
+	server.contactMu.Lock()
+	challengeCount := len(server.contactChallenges)
+	server.contactMu.Unlock()
+	if challengeCount != 0 {
+		t.Errorf("HEAD /server/contact created %d CAPTCHA challenges", challengeCount)
 	}
 }
 

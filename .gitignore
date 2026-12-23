@@ -5,7 +5,7 @@ ignoredirmessage
 
 # Binaries and build artifacts
 binaries/
-release/
+releases/
 *.exe
 *.exe~
 *.dll

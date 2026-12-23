@@ -64,6 +64,19 @@ func TestCORSMiddlewareExplicitEmptyOriginDisablesCORSHeaders(t *testing.T) {
 	}
 }
 
+func TestCORSPreflightMethodsMatchRouteIncludingHead(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Server.CORS.AllowedOrigins = []string{"https://client.example"}
+	s := New(&ServerOptions{Cfg: cfg})
+	request := httptest.NewRequest(http.MethodOptions, "/api/v1/server/graphql", nil)
+	request.Header.Set("Origin", "https://client.example")
+	recorder := httptest.NewRecorder()
+	s.router.ServeHTTP(recorder, request)
+	if got, want := recorder.Header().Get("Access-Control-Allow-Methods"), "GET, HEAD, POST, OPTIONS"; got != want {
+		t.Fatalf("allow-methods = %q, want %q", got, want)
+	}
+}
+
 func TestCORSMiddlewareLearnsOriginFromTrustedProxy(t *testing.T) {
 	t.Setenv("DOMAIN", "")
 	cfg := config.DefaultConfig()

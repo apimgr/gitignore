@@ -35,6 +35,13 @@ func TestConfiguredAPIVersionIsUsedByRouterAndDiscovery(t *testing.T) {
 		t.Errorf("API info did not advertise configured version: %s", rec.Body.String())
 	}
 
+	req = httptest.NewRequest(http.MethodGet, "/locales/en.json", nil)
+	rec = httptest.NewRecorder()
+	s.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("removed frontend locale route status = %d, want 404", rec.Code)
+	}
+
 	req = httptest.NewRequest(http.MethodGet, "/api/v9/", nil)
 	rec = httptest.NewRecorder()
 	s.router.ServeHTTP(rec, req)
@@ -256,46 +263,6 @@ func TestParseCookieMaxAge(t *testing.T) {
 				t.Errorf("parseCookieMaxAge(%q) = %d, want %d", c.in, got, c.want)
 			}
 		})
-	}
-}
-
-// TestHandleLocaleJSON verifies the default locale catalog is served as JSON.
-func TestHandleLocaleJSON(t *testing.T) {
-	s := &Server{config: &ServerOptions{}}
-	req := httptest.NewRequest(http.MethodGet, "/locales/en.json", nil)
-	req = withChiParam(req, "lang", "en")
-	rec := httptest.NewRecorder()
-	s.handleLocaleJSON(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200", rec.Code)
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-		t.Errorf("Content-Type = %q, want application/json", ct)
-	}
-	if rec.Body.Len() == 0 {
-		t.Error("expected non-empty locale catalog")
-	}
-}
-
-// TestHandleLocaleJSONUnsupportedFallsBack verifies an unsupported language
-// falls back to the default locale rather than 404ing.
-func TestHandleLocaleJSONUnsupportedFallsBack(t *testing.T) {
-	s := &Server{config: &ServerOptions{}}
-	req := httptest.NewRequest(http.MethodGet, "/locales/xx-not-real.json", nil)
-	req = withChiParam(req, "lang", "xx-not-real")
-	rec := httptest.NewRecorder()
-	s.handleLocaleJSON(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200", rec.Code)
-	}
-	want, ok := i18n.LocaleJSON(i18n.DefaultLang)
-	if !ok {
-		t.Fatalf("default locale %q should exist", i18n.DefaultLang)
-	}
-	if rec.Body.String() != string(want) {
-		t.Errorf("expected default locale catalog body")
 	}
 }
 

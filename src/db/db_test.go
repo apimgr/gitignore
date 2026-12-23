@@ -129,6 +129,27 @@ func TestInitCreatesSchemaAndClose(t *testing.T) {
 	}
 }
 
+func TestApplicationSecretsExistedAtInitTracksDatabaseState(t *testing.T) {
+	t.Setenv("DATABASE_DIR", "")
+	dataDir := t.TempDir()
+	if err := Init(dataDir); err != nil {
+		t.Fatalf("first Init: %v", err)
+	}
+	if ApplicationSecretsExistedAtInit() {
+		t.Fatal("fresh database reported preexisting application secrets")
+	}
+	if err := Close(); err != nil {
+		t.Fatalf("first Close: %v", err)
+	}
+	if err := Init(dataDir); err != nil {
+		t.Fatalf("second Init: %v", err)
+	}
+	defer func() { _ = Close() }()
+	if !ApplicationSecretsExistedAtInit() {
+		t.Fatal("existing database did not report its application secrets")
+	}
+}
+
 func TestMigrateOwnerTokenPublicIDsForLegacyIntegerSchema(t *testing.T) {
 	legacy, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "legacy.db"))
 	if err != nil {
@@ -368,7 +389,7 @@ func TestWriteRollsBackSQLiteMutations(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = Close() })
 	writeErr := errors.New("force rollback")
-	err := Write(context.Background(), func(tx *sql.Tx) error {
+	err := Write(context.Background(), func(tx Transaction) error {
 		if _, err := tx.Exec("INSERT INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", "write_rollback_probe", "value", time.Now().UTC().Format(time.RFC3339)); err != nil {
 			return err
 		}

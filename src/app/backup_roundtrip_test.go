@@ -75,14 +75,14 @@ func TestLoadAndVerifyManifestRejectsUnsafeContents(t *testing.T) {
 
 func TestVerifyIncrementalBackupRequiresValidBase(t *testing.T) {
 	dir := t.TempDir()
-	baseBytes, err := buildBackupArchiveAt(nil, false, time.Unix(1, 0), "full", "", "", nil)
+	baseBytes, err := buildBackupArchiveAt(nil, false, time.Unix(1, 0), "full", "", "", nil, "sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}
 	basePath := filepath.Join(dir, "gitignore_backup_2026-01-01.tar.gz")
 	checksum := func(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
 	writeIncremental := func(baseHash string) string {
-		data, err := buildBackupArchiveAt(nil, false, time.Unix(2, 0), "incremental", filepath.Base(basePath), baseHash, nil)
+		data, err := buildBackupArchiveAt(nil, false, time.Unix(2, 0), "incremental", filepath.Base(basePath), baseHash, nil, "sqlite")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func TestRunRestoreHonorsMaintenanceDropInLimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "yaml.d", "maintenance.yml"), []byte("server:\n  restore:\n    max_archive_size: '1'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := buildBackupArchiveAt(nil, false, time.Now().UTC(), "full", "", "", nil)
+	archive, err := buildBackupArchiveAt(nil, false, time.Now().UTC(), "full", "", "", nil, "sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}

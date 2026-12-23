@@ -3,9 +3,11 @@ package config
 import (
 	cryptorand "crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"math/rand"
 	"net"
 	"net/url"
@@ -1231,6 +1233,54 @@ type configValueLocation struct {
 	line int
 }
 
+// ConfigHealthReason is a public-safe reason that makes health degraded.
+type ConfigHealthReason string
+
+const (
+	ConfigHealthServerTokenInvalid ConfigHealthReason = "server_token_invalid"
+	ConfigHealthSecretsUnreadable  ConfigHealthReason = "secrets_unreadable"
+	ConfigHealthConflict           ConfigHealthReason = "config_conflict"
+	ConfigHealthMigrationFailed    ConfigHealthReason = "config_migration_failed"
+)
+
+var configHealthState = struct {
+	sync.RWMutex
+	reasons map[ConfigHealthReason]struct{}
+}{reasons: make(map[ConfigHealthReason]struct{})}
+
+func resetConfigHealth() {
+	configHealthState.Lock()
+	configHealthState.reasons = make(map[ConfigHealthReason]struct{})
+	configHealthState.Unlock()
+}
+
+func markConfigHealth(reason ConfigHealthReason) {
+	configHealthState.Lock()
+	configHealthState.reasons[reason] = struct{}{}
+	configHealthState.Unlock()
+}
+
+func hasConfigHealthReason(reason ConfigHealthReason) bool {
+	configHealthState.RLock()
+	defer configHealthState.RUnlock()
+	_, ok := configHealthState.reasons[reason]
+	return ok
+}
+
+// HealthDegradedReasons returns the stable, non-sensitive config health reasons.
+func HealthDegradedReasons() []string {
+	configHealthState.RLock()
+	defer configHealthState.RUnlock()
+	ordered := []ConfigHealthReason{ConfigHealthServerTokenInvalid, ConfigHealthSecretsUnreadable, ConfigHealthConflict, ConfigHealthMigrationFailed}
+	reasons := make([]string, 0, len(configHealthState.reasons))
+	for _, reason := range ordered {
+		if _, ok := configHealthState.reasons[reason]; ok {
+			reasons = append(reasons, string(reason))
+		}
+	}
+	return reasons
+}
+
 // DefaultConfig returns the default configuration
 func DefaultConfig() *ServerConfig {
 	return &ServerConfig{
@@ -1451,12 +1501,17 @@ func LoadFile(path string) (*ServerConfig, error) {
 func loadConfigFile(path string) (*ServerConfig, error) {
 	mu.Lock()
 	defer mu.Unlock()
+	resetConfigHealth()
 
 	migrateYamlToYml(path)
 	if err := migrateLegacyServerConfig(path); err != nil {
+		markConfigHealth(ConfigHealthMigrationFailed)
 		fmt.Fprintln(os.Stderr, configText("cli.config.legacy_migration_warning"))
 	}
 	if err := migrateAreaConfig(path); err != nil {
+		if !strings.Contains(err.Error(), configText("cli.config.existing_secrets_invalid")) {
+			markConfigHealth(ConfigHealthMigrationFailed)
+		}
 		fmt.Fprintln(os.Stderr, configText("cli.config.area_migration_warning"))
 	}
 	configPath = path
@@ -1486,6 +1541,14 @@ func loadConfigFile(path string) (*ServerConfig, error) {
 		if _, err := loadSensitiveSecrets(cfg, path); err != nil {
 			return nil, err
 		}
+		if !validOperatorToken(cfg.Server.Token) {
+			markConfigHealth(ConfigHealthServerTokenInvalid)
+			warnInvalidConfigKey("server.token")
+			cfg.Server.Token = ""
+		}
+		if invalidConfigFiles[configFileCacheKey(filepath.Join(filepath.Dir(path), "secrets.yml"))] {
+			markConfigHealth(ConfigHealthSecretsUnreadable)
+		}
 		if cfg.Server.Port == "" {
 			cfg.Server.Port = defaultServerPort()
 		} else if normalized, ok := NormalizePort(cfg.Server.Port); ok {
@@ -1507,6 +1570,9 @@ func loadConfigFile(path string) (*ServerConfig, error) {
 			return nil, fmt.Errorf("%s: %w", configText("cli.config.default_create_failed"), err)
 		}
 		if err := migrateAreaConfig(path); err != nil {
+			if !strings.Contains(err.Error(), configText("cli.config.existing_secrets_invalid")) {
+				markConfigHealth(ConfigHealthMigrationFailed)
+			}
 			fmt.Fprintln(os.Stderr, configText("cli.config.area_migration_warning"))
 		}
 		expandConfigEnvironment(cfg)
@@ -1554,6 +1620,15 @@ func loadConfigFile(path string) (*ServerConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	secretsPath := filepath.Join(filepath.Dir(path), "secrets.yml")
+	if invalidConfigFiles[configFileCacheKey(secretsPath)] {
+		markConfigHealth(ConfigHealthSecretsUnreadable)
+	}
+	if !validOperatorToken(cfg.Server.Token) {
+		markConfigHealth(ConfigHealthServerTokenInvalid)
+		warnInvalidConfigKey("server.token")
+		cfg.Server.Token = ""
+	}
 	if err := validateContactCaptcha(cfg); err != nil {
 		return nil, err
 	}
@@ -1563,7 +1638,7 @@ func loadConfigFile(path string) (*ServerConfig, error) {
 	if err := validateSecurityDataConfig(cfg); err != nil {
 		return nil, err
 	}
-	preserveLegacySecretSource := len(cfg.LegacySecrets) > 0
+	preserveLegacySecretSource := len(cfg.LegacySecrets) > 0 || hasConfigHealthReason(ConfigHealthConflict) || hasConfigHealthReason(ConfigHealthMigrationFailed)
 	if (needsSecurityKey || legacySecurityKey) && !mainConfigInvalid && !preserveLegacySecretSource {
 		if err := saveConfig(cfg, path); err != nil {
 			return nil, fmt.Errorf("%s: %w", configText("cli.config.migrated_security_save_failed"), err)
@@ -1834,6 +1909,10 @@ func migrateLegacyServerConfig(path string) error {
 	if len(document.Content) == 0 {
 		return nil
 	}
+	if hasDNSProviderAliasConflict(document.Content[0]) {
+		markConfigHealth(ConfigHealthConflict)
+		return nil
+	}
 	server := mappingValue(document.Content[0], "server")
 	if server == nil || server.Kind != yaml.MappingNode {
 		return nil
@@ -1900,6 +1979,10 @@ func migrateLegacyServerConfig(path string) error {
 
 func migrateLegacyKeys(root *yaml.Node) bool {
 	changed := false
+	dnsProviderConflict := hasDNSProviderAliasConflict(root)
+	if dnsProviderConflict {
+		markConfigHealth(ConfigHealthConflict)
+	}
 	changed = removeConfigPath(root, []string{"server", "web", "cookie_consent", "enabled"}) != nil || changed
 	changed = migrateLegacyContent(root, []string{"web", "footer", "custom_html"}, []string{"server", "branding", "content", "footer"}, "html", false) || changed
 	changed = migrateLegacyContent(root, []string{"server", "branding", "footer_text"}, []string{"server", "branding", "content", "footer"}, "html", true) || changed
@@ -1939,12 +2022,13 @@ func migrateLegacyKeys(root *yaml.Node) bool {
 		{[]string{"web", "ui", "logo"}, []string{"server", "branding", "logo"}},
 		{[]string{"server", "admin", "email"}, []string{"server", "contact", "admin", "email"}},
 		{[]string{"server", "ssl", "dns01", "provider"}, []string{"server", "ssl", "letsencrypt", "dns_provider"}},
-		{[]string{"server", "ssl", "dns01", "credentials_encrypted"}, []string{"server", "ssl", "letsencrypt", "dns_credentials"}},
 		{[]string{"server", "ssl", "letsencrypt", "provider"}, []string{"server", "ssl", "letsencrypt", "dns_provider"}},
-		{[]string{"server", "ssl", "letsencrypt", "credentials_encrypted"}, []string{"server", "ssl", "letsencrypt", "dns_credentials"}},
 		{[]string{"server", "web"}, []string{"web"}},
 	}
 	for _, mapping := range mappings {
+		if dnsProviderConflict && ((strings.Join(mapping.old, ".") == "server.ssl.dns01.provider") || (strings.Join(mapping.old, ".") == "server.ssl.letsencrypt.provider")) {
+			continue
+		}
 		changed = moveLegacyConfigPath(root, mapping.old, mapping.new) || changed
 	}
 	for _, mapping := range mappings {
@@ -1986,6 +2070,16 @@ func migrateLegacyKeys(root *yaml.Node) bool {
 		changed = removeConfigPath(root, key) != nil || changed
 	}
 	return changed
+}
+
+func hasDNSProviderAliasConflict(root *yaml.Node) bool {
+	canonical := mappingConfigPath(root, []string{"server", "ssl", "letsencrypt", "dns_provider"})
+	if canonical != nil {
+		return false
+	}
+	first := mappingConfigPath(root, []string{"server", "ssl", "dns01", "provider"})
+	second := mappingConfigPath(root, []string{"server", "ssl", "letsencrypt", "provider"})
+	return first != nil && second != nil && first.Kind == yaml.ScalarNode && second.Kind == yaml.ScalarNode && first.Value != second.Value
 }
 
 func normalizeLegacySchedulerTasks(root *yaml.Node) bool {
@@ -2139,6 +2233,226 @@ var areaConfigFiles = map[string]string{
 	"notifications": "notifications.yml", "tor": "tor.yml", "i2p": "i2p.yml", "maintenance": "maintenance.yml", "app": "app.yml",
 }
 
+func migrateLegacyEncryptedDNS(root, secrets, secretValues *yaml.Node, inheritedProvider string) (bool, bool, error) {
+	legacyPaths := [][]string{
+		{"server", "ssl", "dns01", "credentials_encrypted"},
+		{"server", "ssl", "letsencrypt", "credentials_encrypted"},
+	}
+	var legacyValues []*yaml.Node
+	for _, path := range legacyPaths {
+		if value := mappingConfigPath(root, path); value != nil {
+			legacyValues = append(legacyValues, value)
+		}
+	}
+	if len(legacyValues) == 0 {
+		return false, false, nil
+	}
+
+	providerNode := mappingConfigPath(root, []string{"server", "ssl", "letsencrypt", "dns_provider"})
+	if providerNode == nil {
+		providerNode = mappingConfigPath(root, []string{"server", "ssl", "dns01", "provider"})
+	}
+	if providerNode == nil {
+		providerNode = mappingConfigPath(root, []string{"server", "ssl", "letsencrypt", "provider"})
+	}
+	provider := ""
+	if providerNode != nil && providerNode.Kind == yaml.ScalarNode {
+		provider = strings.TrimSpace(providerNode.Value)
+	}
+	if provider == "" {
+		provider = inheritedProvider
+	}
+	validProvider := provider != ""
+	for _, char := range provider {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", char) {
+			validProvider = false
+		}
+	}
+
+	keyNode := mappingConfigPath(root, []string{"server", "security", "encryption_key"})
+	if keyNode == nil {
+		keyNode = mappingConfigPath(secrets, []string{"server", "security", "encryption_key"})
+	}
+	key := ""
+	if keyNode != nil && keyNode.Kind == yaml.ScalarNode {
+		key = keyNode.Value
+	}
+	credentials := make(map[string]string)
+	credentialPath := []string{"server", "ssl", "letsencrypt", "dns_credentials"}
+	canonical := mappingConfigPath(root, credentialPath)
+	existingCredentials := mappingConfigPath(secrets, credentialPath)
+	valid := validProvider && key != ""
+	if canonical != nil {
+		if canonical.Kind != yaml.MappingNode {
+			valid = false
+		} else {
+			for index := 0; index+1 < len(canonical.Content); index += 2 {
+				name := canonical.Content[index].Value
+				value := canonical.Content[index+1]
+				if !validDNSCredentialName(name) || value.Kind != yaml.ScalarNode {
+					valid = false
+					break
+				}
+				credentials[name] = value.Value
+			}
+		}
+	}
+	if valid {
+		for _, value := range legacyValues {
+			if value.Kind != yaml.ScalarNode || !strings.HasPrefix(value.Value, "enc:v1:") {
+				valid = false
+				break
+			}
+			plaintext, err := decryptDNSCredential(key, value.Value)
+			if err != nil {
+				valid = false
+				break
+			}
+			decoded := make(map[string]string)
+			if err := decodeLegacyDNSCredentials(plaintext, decoded); err != nil || len(decoded) == 0 {
+				valid = false
+				break
+			}
+			for name, secret := range decoded {
+				if !validDNSCredentialName(name) {
+					valid = false
+					break
+				}
+				if existingCredentials != nil && mappingValue(existingCredentials, name) != nil && !dnsCredentialMatches(existingCredentials, name, secret, key) {
+					valid = false
+					break
+				}
+				if stagedCredentials := mappingConfigPath(secretValues, credentialPath); stagedCredentials != nil && mappingValue(stagedCredentials, name) != nil && !dnsCredentialMatches(stagedCredentials, name, secret, key) {
+					valid = false
+					break
+				}
+				if _, exists := credentials[name]; exists {
+					valid = false
+					break
+				}
+				credentials[name] = secret
+			}
+			if !valid {
+				break
+			}
+		}
+	}
+	if !valid {
+		markConfigHealth(ConfigHealthMigrationFailed)
+		return false, false, fmt.Errorf("legacy encrypted DNS credentials could not be migrated")
+	}
+
+	encodedCredentials := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for name, value := range credentials {
+		encrypted, err := encryptDNSCredential(key, value)
+		if err != nil {
+			markConfigHealth(ConfigHealthMigrationFailed)
+			return false, false, fmt.Errorf("legacy encrypted DNS credentials could not be migrated")
+		}
+		encodedCredentials.Content = append(encodedCredentials.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: encrypted})
+	}
+	setConfigPath(secretValues, credentialPath, encodedCredentials)
+	removeConfigPath(root, credentialPath)
+	for _, path := range legacyPaths {
+		removeConfigPath(root, path)
+	}
+	return true, true, nil
+}
+
+func validDNSCredentialName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for index, char := range name {
+		validCharacter := strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", char) || index > 0 && char >= '0' && char <= '9'
+		if !validCharacter {
+			return false
+		}
+	}
+	return true
+}
+
+func migrateLegacyDNSProviderAliases(root *yaml.Node) bool {
+	canonicalPath := []string{"server", "ssl", "letsencrypt", "dns_provider"}
+	canonical := mappingConfigPath(root, canonicalPath)
+	aliases := [][]string{
+		{"server", "ssl", "dns01", "provider"},
+		{"server", "ssl", "letsencrypt", "provider"},
+	}
+	if canonical == nil {
+		first := mappingConfigPath(root, aliases[0])
+		second := mappingConfigPath(root, aliases[1])
+		if first != nil && second != nil && first.Value != second.Value {
+			markConfigHealth(ConfigHealthConflict)
+			return false
+		}
+		if first != nil {
+			copy := *first
+			setConfigPath(root, canonicalPath, &copy)
+		} else if second != nil {
+			copy := *second
+			setConfigPath(root, canonicalPath, &copy)
+		}
+	}
+	changed := false
+	for _, alias := range aliases {
+		changed = removeConfigPath(root, alias) != nil || changed
+	}
+	return changed
+}
+
+func dnsCredentialMatches(credentials *yaml.Node, name, expected, key string) bool {
+	value := mappingValue(credentials, name)
+	if value == nil || value.Kind != yaml.ScalarNode {
+		return false
+	}
+	stored := value.Value
+	if strings.HasPrefix(stored, "enc:v1:") {
+		var err error
+		stored, err = decryptDNSCredential(key, stored)
+		if err != nil {
+			return false
+		}
+	}
+	return stored == expected
+}
+
+func decodeLegacyDNSCredentials(plaintext string, credentials map[string]string) error {
+	decoder := json.NewDecoder(strings.NewReader(plaintext))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('{') {
+		return fmt.Errorf("DNS credentials must be a JSON object")
+	}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return fmt.Errorf("DNS credential key is invalid")
+		}
+		name, ok := token.(string)
+		if !ok {
+			return fmt.Errorf("DNS credential key is invalid")
+		}
+		if _, exists := credentials[name]; exists {
+			return fmt.Errorf("DNS credential names must be unique")
+		}
+		var value string
+		if err := decoder.Decode(&value); err != nil {
+			return fmt.Errorf("DNS credential value must be a string")
+		}
+		credentials[name] = value
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return fmt.Errorf("DNS credentials object is incomplete")
+	}
+	var trailing interface{}
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("DNS credentials contain trailing data")
+	}
+	return nil
+}
+
 func migrateAreaConfig(path string) error {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -2152,6 +2466,10 @@ func migrateAreaConfig(path string) error {
 		return nil
 	}
 	root := document.Content[0]
+	if hasDNSProviderAliasConflict(root) {
+		markConfigHealth(ConfigHealthConflict)
+		return nil
+	}
 	areaDir := filepath.Join(filepath.Dir(path), "yaml.d")
 	if err := migrateLegacyMaintenanceDropin(path, areaDir, data); err != nil {
 		return err
@@ -2170,6 +2488,74 @@ func migrateAreaConfig(path string) error {
 	}
 	secretValues := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	secretsChanged := false
+	type dropinRewrite struct {
+		path string
+		data []byte
+	}
+	var dropinRewrites []dropinRewrite
+	encryptedDNSChanged, encryptedDNSSecretsChanged, encryptedDNSErr := migrateLegacyEncryptedDNS(root, secrets, secretValues, "")
+	if encryptedDNSErr != nil {
+		if !legacyBackupPending[path] {
+			if err := copyConfigBackup(path, data); err != nil {
+				return err
+			}
+			legacyBackupPending[path] = true
+		}
+		fmt.Fprintln(os.Stderr, "Error: legacy encrypted DNS credentials could not be migrated; their source values were preserved.")
+	} else {
+		changed = encryptedDNSChanged
+		secretsChanged = encryptedDNSSecretsChanged
+	}
+	if entries, err := os.ReadDir(areaDir); err == nil {
+		provider := ""
+		if node := mappingConfigPath(root, []string{"server", "ssl", "letsencrypt", "dns_provider"}); node != nil && node.Kind == yaml.ScalarNode {
+			provider = node.Value
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || ignoredDropinName(entry.Name()) || !isYAMLDropin(entry.Name()) {
+				continue
+			}
+			dropinPath := filepath.Join(areaDir, entry.Name())
+			dropinData, err := os.ReadFile(dropinPath)
+			if err != nil {
+				return err
+			}
+			var dropin yaml.Node
+			if err := yaml.Unmarshal(dropinData, &dropin); err != nil || len(dropin.Content) == 0 || dropin.Content[0].Kind != yaml.MappingNode {
+				continue
+			}
+			if hasDNSProviderAliasConflict(dropin.Content[0]) {
+				markConfigHealth(ConfigHealthConflict)
+				if backupErr := copyConfigBackup(dropinPath, dropinData); backupErr != nil {
+					return backupErr
+				}
+				continue
+			}
+			providerChanged := migrateLegacyDNSProviderAliases(dropin.Content[0])
+			migrated, secretChanged, err := migrateLegacyEncryptedDNS(dropin.Content[0], secrets, secretValues, provider)
+			if err != nil {
+				if backupErr := copyConfigBackup(dropinPath, dropinData); backupErr != nil {
+					return backupErr
+				}
+				fmt.Fprintf(os.Stderr, "Error: legacy encrypted DNS credentials in %s could not be migrated; their source values were preserved.\n", entry.Name())
+				continue
+			}
+			if !migrated && !providerChanged {
+				continue
+			}
+			encoded, err := yaml.Marshal(&dropin)
+			if err != nil {
+				return err
+			}
+			if err := copyConfigBackup(dropinPath, dropinData); err != nil {
+				return err
+			}
+			dropinRewrites = append(dropinRewrites, dropinRewrite{path: dropinPath, data: encoded})
+			secretsChanged = secretsChanged || secretChanged
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	for _, secretPath := range [][]string{
 		{"server", "token"},
 		{"server", "database", "token"},
@@ -2274,7 +2660,7 @@ func migrateAreaConfig(path string) error {
 		root.Content = append(root.Content[:index], root.Content[index+2:]...)
 		changed = true
 	}
-	if !changed {
+	if !changed && len(dropinRewrites) == 0 {
 		delete(legacyBackupPending, path)
 		return nil
 	}
@@ -2298,6 +2684,11 @@ func migrateAreaConfig(path string) error {
 			return err
 		}
 		if err := writeConfigAtomically(secretsPath, encoded); err != nil {
+			return err
+		}
+	}
+	for _, rewrite := range dropinRewrites {
+		if err := writeConfigAtomically(rewrite.path, rewrite.data); err != nil {
 			return err
 		}
 	}
@@ -3754,6 +4145,12 @@ func normalizeDatabaseDriver(driver string) string {
 		return "sqlite"
 	case "libsql", "turso":
 		return "libsql"
+	case "postgres", "postgresql", "pgsql":
+		return "postgres"
+	case "mysql", "mariadb":
+		return "mysql"
+	case "mssql":
+		return "mssql"
 	default:
 		return strings.ToLower(strings.TrimSpace(driver))
 	}
@@ -3767,6 +4164,12 @@ func applyConnectionURLTypes(cfg *ServerConfig) {
 			switch strings.ToLower(parsed.Scheme) {
 			case "libsql", "https":
 				driver = "libsql"
+			case "postgres", "postgresql":
+				driver = "postgres"
+			case "mysql":
+				driver = "mysql"
+			case "sqlserver", "mssql":
+				driver = "mssql"
 			case "", "file", "sqlite", "sqlite2", "sqlite3":
 				driver = "sqlite"
 			}

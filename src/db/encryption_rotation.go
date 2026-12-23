@@ -31,7 +31,7 @@ func PrepareEncryptionKeyRotation(oldEncoded, nextEncoded string, now time.Time)
 	}
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		var previousUntil string
 		err := tx.QueryRowContext(ctx, "SELECT value FROM app_secrets WHERE name = ?", encryptionKeyPreviousName+"_until").Scan(&previousUntil)
 		if err != nil && err != sql.ErrNoRows {
@@ -112,7 +112,7 @@ func CompleteEncryptionKeyRotation(currentEncoded string) error {
 		}
 		lastTrackingID = nextID
 	}
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "DELETE FROM app_secrets WHERE name = ?", "encryption_key_rotation_pending")
 		return err
 	})
@@ -172,7 +172,7 @@ func DecryptOwnerTokenDuringRotation(encoded, currentEncoded string) ([]byte, bo
 	}
 	writeContext, writeCancel := writeCtx()
 	defer writeCancel()
-	err = Write(writeContext, func(tx *sql.Tx) error {
+	err = Write(writeContext, func(tx Transaction) error {
 		_, updateErr := tx.ExecContext(writeContext, "UPDATE api_tokens SET token_enc = ? WHERE token_enc = ?", base64.StdEncoding.EncodeToString(reencrypted), encoded)
 		return updateErr
 	})
@@ -212,7 +212,7 @@ func DecryptSecurityReportDuringRotation(trackingID, field string, ciphertext []
 	writeContext, writeCancel := writeCtx()
 	defer writeCancel()
 	query := "UPDATE security_reports SET " + field + " = ? WHERE tracking_id = ? AND " + field + " = ?"
-	if err := Write(writeContext, func(tx *sql.Tx) error {
+	if err := Write(writeContext, func(tx Transaction) error {
 		_, err := tx.ExecContext(writeContext, query, reencrypted, trackingID, ciphertext)
 		return err
 	}); err != nil {
@@ -277,7 +277,7 @@ func RetireExpiredSecretRotations(now time.Time) error {
 	}
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		rows, err := tx.QueryContext(ctx, "SELECT name, value FROM app_secrets")
 		if err != nil {
 			return err
@@ -323,7 +323,7 @@ func RotateDueApplicationSecrets(now time.Time) error {
 	}
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		for _, item := range []struct {
 			name     string
 			interval time.Duration
@@ -355,7 +355,7 @@ func RotateDueApplicationSecrets(now time.Time) error {
 	})
 }
 
-func rotateGeneratedAppSecret(ctx context.Context, tx *sql.Tx, name string, now time.Time, grace time.Duration) error {
+func rotateGeneratedAppSecret(ctx context.Context, tx Transaction, name string, now time.Time, grace time.Duration) error {
 	var current string
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM app_secrets WHERE name = ?", name).Scan(&current); err != nil {
 		return err
@@ -403,7 +403,7 @@ const encryptionRotationBatchSize = 100
 func reencryptOwnerTokenBatch(ctx context.Context, previous, current []byte, afterID string) (string, int, error) {
 	var lastID string
 	count := 0
-	err := Write(ctx, func(tx *sql.Tx) error {
+	err := Write(ctx, func(tx Transaction) error {
 		rows, err := tx.QueryContext(ctx, "SELECT "+ownerTokenIDColumn+", token_enc FROM api_tokens WHERE "+ownerTokenIDColumn+" > ? AND token_enc <> '' ORDER BY "+ownerTokenIDColumn+" LIMIT ?", afterID, encryptionRotationBatchSize)
 		if err != nil {
 			return err
@@ -454,7 +454,7 @@ func reencryptOwnerTokenBatch(ctx context.Context, previous, current []byte, aft
 func reencryptSecurityReportBatch(ctx context.Context, previous, current []byte, afterID string) (string, int, error) {
 	var lastID string
 	count := 0
-	err := Write(ctx, func(tx *sql.Tx) error {
+	err := Write(ctx, func(tx Transaction) error {
 		rows, err := tx.QueryContext(ctx, "SELECT tracking_id, body_enc, body_alg, contact_enc FROM security_reports WHERE tracking_id > ? ORDER BY tracking_id LIMIT ?", afterID, encryptionRotationBatchSize)
 		if err != nil {
 			return err

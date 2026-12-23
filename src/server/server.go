@@ -174,13 +174,52 @@ type Server struct {
 	learnedOrigins       map[string]time.Time
 }
 
-type headResponseWriter struct{ http.ResponseWriter }
+type headResponseWriter struct {
+	base   http.ResponseWriter
+	header http.Header
+	wrote  bool
+}
 
-func (w headResponseWriter) Write(data []byte) (int, error) { return len(data), nil }
+type headRequestContextKey struct{}
+
+func isHeadRequest(r *http.Request) bool {
+	return r != nil && (r.Method == http.MethodHead || r.Context().Value(headRequestContextKey{}) == true)
+}
+
+func (w *headResponseWriter) Header() http.Header { return w.header }
+
+func (w *headResponseWriter) WriteHeader(status int) {
+	if w.wrote {
+		return
+	}
+	w.wrote = true
+	for name, values := range w.header {
+		if strings.EqualFold(name, "Set-Cookie") {
+			continue
+		}
+		for _, value := range values {
+			w.base.Header().Add(name, value)
+		}
+	}
+	w.base.WriteHeader(status)
+}
+
+func (w *headResponseWriter) Write(data []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	return len(data), nil
+}
 
 func headOnly(handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		handler(headResponseWriter{ResponseWriter: w}, r)
+		request := r.Clone(context.WithValue(r.Context(), headRequestContextKey{}, true))
+		request.Method = http.MethodGet
+		headWriter := &headResponseWriter{base: w, header: make(http.Header)}
+		handler(headWriter, request)
+		if !headWriter.wrote {
+			headWriter.WriteHeader(http.StatusOK)
+		}
 	}
 }
 
@@ -567,6 +606,20 @@ func baseURLHandler(prefix string, next http.Handler) http.Handler {
 
 // setupMiddleware configures middleware
 func (s *Server) setupMiddleware() {
+	// HEAD responses preserve response metadata while suppressing bodies and cookies.
+	s.router.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodHead {
+				next.ServeHTTP(w, r)
+				return
+			}
+			headWriter := &headResponseWriter{base: w, header: make(http.Header)}
+			next.ServeHTTP(headWriter, r)
+			if !headWriter.wrote {
+				headWriter.WriteHeader(http.StatusOK)
+			}
+		})
+	})
 	// Basic middleware. chi's middleware.RealIP is deliberately NOT used: it
 	// rewrites r.RemoteAddr from X-Forwarded-For/X-Real-IP unconditionally,
 	// which lets any direct client spoof its IP. Client IP is resolved through
@@ -669,25 +722,22 @@ func (s *Server) setupRoutes() {
 	s.router.Get("/robots.txt", s.handleRobotsTxt)
 	s.router.Get("/sitemap.xml", s.handleSitemap)
 	s.router.Get("/sitemap-{part}.xml", s.handleSitemapPart)
-	s.router.Head("/sitemap.xml", s.handleSitemap)
-	s.router.Head("/sitemap-{part}.xml", s.handleSitemapPart)
+	s.router.Head("/sitemap.xml", headOnly(s.handleSitemap))
+	s.router.Head("/sitemap-{part}.xml", headOnly(s.handleSitemapPart))
 	s.router.Get("/feed.xml", s.handleAtomFeed)
-	s.router.Head("/feed.xml", s.handleAtomFeed)
+	s.router.Head("/feed.xml", headOnly(s.handleAtomFeed))
 	s.router.Get("/rss.xml", s.handleRSSFeed)
-	s.router.Head("/rss.xml", s.handleRSSFeed)
+	s.router.Head("/rss.xml", headOnly(s.handleRSSFeed))
 	s.router.Get("/.well-known/security.txt", s.handleSecurityTxt)
 	s.router.Head("/.well-known/security.txt", headOnly(s.handleSecurityTxt))
 	s.router.Get("/.well-known/llms.txt", s.handleLLMSTxt)
 	s.router.Head("/.well-known/llms.txt", headOnly(s.handleLLMSTxt))
 	s.router.Get("/llms.txt", s.handleLLMSTxt)
-	s.router.Head("/llms.txt", s.handleLLMSTxt)
+	s.router.Head("/llms.txt", headOnly(s.handleLLMSTxt))
 	s.router.Get("/.well-known/pgp-key.asc", s.handlePGPKey)
 	s.router.Head("/.well-known/pgp-key.asc", headOnly(s.handlePGPKey))
 	s.router.Get("/manifest.json", s.handleManifest)
 	s.router.Get("/sw.js", s.handleServiceWorker)
-
-	// Frontend locale catalogs (AI.md PART 30 "/locales/{lang}.json")
-	s.router.Get("/locales/{lang}.json", s.handleLocaleJSON)
 
 	// Search
 	s.router.Get("/search", s.handleSearchPage)
@@ -774,8 +824,12 @@ func (s *Server) setupRoutes() {
 	s.router.Get("/api/swagger", s.handleOpenAPIJSON)
 	s.router.Post("/api/graphql", s.handleGraphQL)
 	s.router.Get("/api/graphql", s.handleGraphQL)
-	s.router.Handle("/api/mcp", http.HandlerFunc(s.handleMCP))
-	s.router.Handle("/mcp", http.HandlerFunc(s.handleMCP))
+	s.router.Post("/api/mcp", s.handleMCP)
+	s.router.Get("/api/mcp", s.handleMCP)
+	s.router.Head("/api/mcp", headOnly(s.handleMCP))
+	s.router.Post("/mcp", s.handleMCP)
+	s.router.Get("/mcp", s.handleMCP)
+	s.router.Head("/mcp", headOnly(s.handleMCP))
 	s.router.Get("/api/healthz", s.handleHealthz)
 	s.router.Get("/api/healthz.txt", s.handleHealthz)
 	s.router.Get("/api/autodiscover", s.handleAPIAutodiscover)
@@ -784,6 +838,7 @@ func (s *Server) setupRoutes() {
 	s.router.Route(s.apiBasePath(), func(r chi.Router) {
 		// The canonical API root has no trailing slash.
 		r.Get("/", s.handleAPIRootSlash)
+		r.Head("/", headOnly(s.handleAPIRootSlash))
 
 		// Public server information endpoints.
 		r.Get("/server/healthz", s.handleHealthz)
@@ -795,7 +850,9 @@ func (s *Server) setupRoutes() {
 		r.Post("/server/reports/nel", s.handleNELReport)
 		r.Get("/server/graphql", s.handleGraphQL)
 		r.Post("/server/graphql", s.handleGraphQL)
-		r.Handle("/server/mcp", http.HandlerFunc(s.handleMCP))
+		r.Post("/server/mcp", s.handleMCP)
+		r.Get("/server/mcp", s.handleMCP)
+		r.Head("/server/mcp", headOnly(s.handleMCP))
 
 		r.Get("/server/preferences", s.handleAPIPreferences)
 		r.Post("/server/preferences", s.handleAPIPreferencesSave)
@@ -866,6 +923,34 @@ func (s *Server) setupRoutes() {
 	// DEBUG=true), never on application mode (AI.md PART 6). See debug_pprof.go.
 	if mode.ShouldShowDebugEndpoints() {
 		s.registerDebugRoutes(s.router)
+	}
+	// Register HEAD for every GET after all conditional and debug routes exist.
+	// Existing explicit HEAD routes retain their specialized handlers.
+	getRoutes := make([]struct {
+		path    string
+		handler http.Handler
+	}, 0)
+	headRoutes := make(map[string]bool)
+	_ = chi.Walk(s.router, func(method, path string, handler http.Handler, _ ...func(http.Handler) http.Handler) error {
+		switch method {
+		case http.MethodGet:
+			getRoutes = append(getRoutes, struct {
+				path    string
+				handler http.Handler
+			}{path: path, handler: handler})
+		case http.MethodHead:
+			headRoutes[path] = true
+		}
+		return nil
+	})
+	for _, route := range getRoutes {
+		if headRoutes[route.path] {
+			continue
+		}
+		handler := route.handler
+		s.router.Method(http.MethodHead, route.path, headOnly(func(w http.ResponseWriter, r *http.Request) {
+			handler.ServeHTTP(w, r)
+		}))
 	}
 }
 
@@ -999,7 +1084,7 @@ func (s *Server) configureTLS() error {
 			DNSProvider:    s.currentConfig().Server.SSL.LetsEncrypt.DNSProvider,
 			DNSCredentials: s.currentConfig().Server.SSL.LetsEncrypt.DNSCredentials,
 			OnDNSValidated: func(validatedAt time.Time) error {
-				return db.Write(context.Background(), func(tx *sql.Tx) error {
+				return db.Write(context.Background(), func(tx db.Transaction) error {
 					_, err := tx.ExecContext(context.Background(), `INSERT INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, "dns_validated_at", validatedAt.Format(time.RFC3339))
 					return err
 				})
@@ -1078,21 +1163,6 @@ func (s *Server) stopStatsPersistence(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-// handleLocaleJSON serves the raw embedded translation catalog for a language
-// so the frontend can fetch strings at runtime (AI.md PART 30). Unsupported
-// languages fall back to the default locale rather than 404, so the client
-// always receives a usable catalog.
-func (s *Server) handleLocaleJSON(w http.ResponseWriter, r *http.Request) {
-	lang := chi.URLParam(r, "lang")
-	data, ok := i18n.LocaleJSON(lang)
-	if !ok {
-		data, _ = i18n.LocaleJSON(i18n.DefaultLang)
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	_, _ = w.Write(data)
 }
 
 // parseCookieMaxAge converts a config duration such as "365d", "24h", or

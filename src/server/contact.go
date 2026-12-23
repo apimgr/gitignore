@@ -578,7 +578,7 @@ func (s *Server) renderContact(w http.ResponseWriter, r *http.Request, status in
 	challengeID, question := "", ""
 	provider := s.contactCaptchaProviderForRequest(r)
 	data["captchaProvider"] = provider
-	if typeName != "" {
+	if typeName != "" && !isHeadRequest(r) {
 		var err error
 		challengeID, question, err = s.issueContactChallenge(r)
 		if err != nil {

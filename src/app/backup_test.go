@@ -107,7 +107,7 @@ func TestVerifyBackupRejectsCorruptSQLiteDatabase(t *testing.T) {
 	if err := os.WriteFile(databasePath, []byte("not a SQLite database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	archive, err := buildBackupArchiveAt([]backupSource{{archivePath: "db/server.db", diskPath: databasePath}}, false, time.Now().UTC(), "full", "", "", nil)
+	archive, err := buildBackupArchiveAt([]backupSource{{archivePath: "db/server.db", diskPath: databasePath}}, false, time.Now().UTC(), "full", "", "", nil, "sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestArchiveRoundtrip(t *testing.T) {
 	}
 
 	sources := []backupSource{{archivePath: "server.yml", diskPath: cfg}}
-	archive, err := buildBackupArchive(sources, false)
+	archive, err := buildBackupArchive(sources, false, "sqlite")
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -147,6 +147,57 @@ func TestArchiveRoundtrip(t *testing.T) {
 	}
 	if len(m.Contents) != 1 || m.Contents[0] != "server.yml" {
 		t.Fatalf("unexpected contents: %v", m.Contents)
+	}
+	if m.SourceDriver != "sqlite" {
+		t.Fatalf("backup source driver = %q, want sqlite", m.SourceDriver)
+	}
+}
+
+func TestBackupManifestNormalizesRemoteSourceDriver(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "app_secrets.json")
+	if err := os.WriteFile(filePath, []byte("[]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := buildBackupArchive([]backupSource{{archivePath: "app_secrets.json", diskPath: filePath}}, false, "mariadb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging, err := extractToStaging(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(staging) }()
+	manifest, err := loadAndVerifyManifest(staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SourceDriver != "mysql" {
+		t.Fatalf("backup source driver = %q, want mysql", manifest.SourceDriver)
+	}
+}
+
+func TestShouldRestoreArchivedAppSecretsProtectsExistingRemoteValues(t *testing.T) {
+	tests := []struct {
+		name        string
+		driver      string
+		existed     bool
+		wantRestore bool
+	}{
+		{"sqlite_existing", "sqlite", true, true},
+		{"postgres_empty", "postgres", false, true},
+		{"mysql_empty", "mysql", false, true},
+		{"mssql_empty", "mssql", false, true},
+		{"postgres_existing", "postgres", true, false},
+		{"mariadb_existing", "mariadb", true, false},
+		{"mssql_existing", "mssql", true, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := shouldRestoreArchivedAppSecrets(test.driver, test.existed); got != test.wantRestore {
+				t.Fatalf("shouldRestoreArchivedAppSecrets(%q, %t) = %t, want %t", test.driver, test.existed, got, test.wantRestore)
+			}
+		})
 	}
 }
 

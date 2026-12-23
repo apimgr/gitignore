@@ -61,7 +61,7 @@ func SaveRequestStats(ctx context.Context, stats RequestStats, currentHour int64
 			return fmt.Errorf("invalid request hour bucket")
 		}
 	}
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO server_stats(name, value) VALUES(?, ?)
 			ON CONFLICT(name) DO UPDATE SET value = excluded.value`, "requests_total", stats.Total); err != nil {
 			return err

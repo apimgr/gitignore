@@ -6,6 +6,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -146,14 +148,19 @@ func registerMetricsDriverFor(driverName string) string {
 	if name := metricsDriverMap[driverName]; name != "" {
 		return name
 	}
-	base, err := sql.Open(driverName, ":memory:")
+	dialect := ResolveDialect(driverName)
+	sqlDriver := dialect.SQLDriver
+	if sqlDriver == "" {
+		sqlDriver = driverName
+	}
+	base, err := sql.Open(sqlDriver, ":memory:")
 	if err != nil {
-		return driverName
+		return sqlDriver
 	}
 	driverImpl := base.Driver()
 	_ = base.Close()
 	name := driverName + "-metrics"
-	sql.Register(name, &instrumentedDriver{base: driverImpl, prefix: driverName == "libsql"})
+	sql.Register(name, &instrumentedDriver{base: driverImpl, prefix: dialect.Name != "sqlite", dialect: dialect.Name})
 	metricsDriverMap[driverName] = name
 	return name
 }
@@ -312,6 +319,277 @@ type instrumentedDriver struct {
 	base        driver.Driver
 	prefix      bool
 	cacheReader bool
+	dialect     string
+}
+
+var postgresStrftimeCall = regexp.MustCompile(`(?i)^strftime\('%s',\s*('now'|[a-z_][a-z0-9_.]*)\s*\)`)
+var postgresAutoincrementColumn = regexp.MustCompile(`(?i)^INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b`)
+var mysqlOnConflictUpdate = regexp.MustCompile(`(?is)\s+ON\s+CONFLICT\s*\([^)]*\)\s+DO\s+UPDATE\s+SET\s+(.+?)\s*;?\s*$`)
+var mysqlOnConflictNothing = regexp.MustCompile(`(?is)\s+ON\s+CONFLICT\s*\(([^)]*)\)\s+DO\s+NOTHING\s*;?\s*$`)
+var mysqlExcludedColumn = regexp.MustCompile(`(?i)\bexcluded\.([a-z_][a-z0-9_]*)`)
+var mysqlStrftimeCall = regexp.MustCompile(`(?i)^strftime\('%s',\s*('now'|'[^']*'|[a-z_][a-z0-9_.]*)\s*\)`)
+var mysqlAutoincrementColumn = regexp.MustCompile(`(?i)^INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b`)
+var mysqlTextPrimaryKey = regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_]*)\s+TEXT\s+PRIMARY\s+KEY\b`)
+var mysqlTextForeignKey = regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_]*)\s+TEXT\s+NOT\s+NULL\s+REFERENCES\b`)
+var mysqlIndexTarget = regexp.MustCompile(`(?is)\bON\s+([a-z_][a-z0-9_]*)\s*\(([^)]*)\)(?:\s+WHERE\s+.+?)?\s*;?\s*$`)
+var mssqlStrftimeCall = regexp.MustCompile(`(?i)^strftime\('%s',\s*('now'|'[^']*'|[a-z_][a-z0-9_.]*)\s*\)`)
+var mssqlAutoincrementColumn = regexp.MustCompile(`(?i)^INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b`)
+var mssqlTextPrimaryKey = regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_]*)\s+TEXT\s+PRIMARY\s+KEY\b`)
+var mssqlTextForeignKey = regexp.MustCompile(`(?i)\b([a-z_][a-z0-9_]*)\s+TEXT\s+NOT\s+NULL\s+REFERENCES\b`)
+var mssqlIndexedText = regexp.MustCompile(`(?i)\b(key|category|actor_ip|target_type|target_id|task_id|filename|ip|status|owner_id|token_hash|token_prefix|name|public_id)\s+TEXT\b`)
+var mssqlValuesUpsert = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+([a-z_][a-z0-9_]*)\s*\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)\s*ON\s+CONFLICT\s*\(([^)]*)\)\s+DO\s+(NOTHING|UPDATE\s+SET\s+(.+?))\s*;?\s*$`)
+var mssqlExcludedColumn = regexp.MustCompile(`(?i)\bexcluded\.([a-z_][a-z0-9_]*)`)
+
+func rewriteMySQLQuery(query string) string {
+	query = rewriteMySQLTypesAndTime(query)
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "CREATE ") && strings.Contains(strings.ToUpper(query), " INDEX ") {
+		query = rewriteMySQLIndex(query)
+	}
+	if match := mysqlOnConflictUpdate.FindStringSubmatchIndex(query); match != nil {
+		assignments := mysqlExcludedColumn.ReplaceAllString(query[match[2]:match[3]], "VALUES($1)")
+		return query[:match[0]] + " ON DUPLICATE KEY UPDATE " + assignments
+	}
+	if match := mysqlOnConflictNothing.FindStringSubmatch(query); match != nil {
+		keys := strings.Split(match[1], ",")
+		column := strings.TrimSpace(keys[0])
+		if column == "" {
+			return query
+		}
+		return mysqlOnConflictNothing.ReplaceAllString(query, " ON DUPLICATE KEY UPDATE "+column+" = "+column)
+	}
+	return query
+}
+
+func rewriteMySQLIndex(query string) string {
+	match := mysqlIndexTarget.FindStringSubmatchIndex(query)
+	if match == nil {
+		return query
+	}
+	columns := strings.Split(query[match[4]:match[5]], ",")
+	indexedText := map[string]bool{
+		"key": true, "category": true, "actor_ip": true, "target_type": true,
+		"target_id": true, "task_id": true, "filename": true, "ip": true,
+		"status": true, "owner_id": true, "token_hash": true, "token_prefix": true,
+		"name": true, "public_id": true,
+	}
+	for index, column := range columns {
+		parts := strings.Fields(strings.TrimSpace(column))
+		if len(parts) == 0 {
+			continue
+		}
+		name := strings.Trim(parts[0], "`\"[]")
+		if indexedText[strings.ToLower(name)] {
+			parts[0] += "(191)"
+			columns[index] = strings.Join(parts, " ")
+		}
+	}
+	replacement := "ON " + query[match[2]:match[3]] + "(" + strings.Join(columns, ", ") + ")"
+	if strings.HasSuffix(strings.TrimSpace(query), ";") {
+		replacement += ";"
+	}
+	return query[:match[0]] + replacement
+}
+
+func rewriteMySQLTypesAndTime(query string) string {
+	query = mysqlTextPrimaryKey.ReplaceAllString(query, "$1 VARCHAR(191) PRIMARY KEY")
+	query = mysqlTextForeignKey.ReplaceAllString(query, "$1 VARCHAR(191) NOT NULL REFERENCES")
+	upperQuery := strings.ToUpper(strings.TrimSpace(query))
+	isDDL := strings.HasPrefix(upperQuery, "CREATE TABLE ") || strings.HasPrefix(upperQuery, "ALTER TABLE ")
+	var out strings.Builder
+	out.Grow(len(query) + 24)
+	for i := 0; i < len(query); {
+		if query[i] == '\'' || query[i] == '"' || query[i] == '`' || query[i] == '[' {
+			open := query[i]
+			close := open
+			if open == '[' {
+				close = ']'
+			}
+			out.WriteByte(query[i])
+			i++
+			for i < len(query) {
+				out.WriteByte(query[i])
+				if query[i] == close {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if query[i] == '-' && i+1 < len(query) && query[i+1] == '-' {
+			start := i
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if query[i] == '/' && i+1 < len(query) && query[i+1] == '*' {
+			start := i
+			i += 2
+			for i+1 < len(query) && (query[i] != '*' || query[i+1] != '/') {
+				i++
+			}
+			if i+1 < len(query) {
+				i += 2
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if match := mysqlStrftimeCall.FindStringSubmatchIndex(query[i:]); match != nil {
+			value := query[i+match[2] : i+match[3]]
+			if strings.EqualFold(value, "'now'") {
+				out.WriteString("UNIX_TIMESTAMP()")
+			} else {
+				out.WriteString("UNIX_TIMESTAMP(")
+				out.WriteString(value)
+				out.WriteByte(')')
+			}
+			i += match[1]
+			continue
+		}
+		if match := mysqlAutoincrementColumn.FindStringIndex(query[i:]); match != nil {
+			out.WriteString("BIGINT AUTO_INCREMENT PRIMARY KEY")
+			i += match[1]
+			continue
+		}
+		if isSQLIdentifierStart(query[i]) {
+			start := i
+			i++
+			for i < len(query) && isSQLIdentifierContinue(query[i]) {
+				i++
+			}
+			token := query[start:i]
+			switch strings.ToUpper(token) {
+			case "BLOB":
+				out.WriteString("LONGBLOB")
+			case "INTEGER":
+				if isDDL {
+					out.WriteString("BIGINT")
+				} else {
+					out.WriteString(token)
+				}
+			case "KEY":
+				prior := strings.ToUpper(strings.TrimSpace(out.String()))
+				if strings.HasSuffix(prior, "PRIMARY") || strings.HasSuffix(prior, "FOREIGN") || strings.HasSuffix(prior, "DUPLICATE") {
+					out.WriteString(token)
+				} else {
+					out.WriteString("`key`")
+				}
+			default:
+				out.WriteString(token)
+			}
+			continue
+		}
+		out.WriteByte(query[i])
+		i++
+	}
+	return out.String()
+}
+
+func rewritePostgresQuery(query string) string {
+	var out strings.Builder
+	out.Grow(len(query) + 24)
+	upperQuery := strings.ToUpper(strings.TrimSpace(query))
+	isDDL := strings.HasPrefix(upperQuery, "CREATE TABLE ") || strings.HasPrefix(upperQuery, "CREATE TABLE IF NOT EXISTS ") || strings.HasPrefix(upperQuery, "ALTER TABLE ")
+	isCast := strings.Contains(upperQuery, "CAST(")
+	for i := 0; i < len(query); {
+		if query[i] == '\'' || query[i] == '"' || query[i] == '`' || query[i] == '[' {
+			open := query[i]
+			close := open
+			if open == '[' {
+				close = ']'
+			}
+			out.WriteByte(query[i])
+			i++
+			for i < len(query) {
+				out.WriteByte(query[i])
+				if query[i] == close {
+					i++
+					if i < len(query) && query[i] == close && open != '[' {
+						out.WriteByte(query[i])
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if query[i] == '-' && i+1 < len(query) && query[i+1] == '-' {
+			start := i
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if query[i] == '/' && i+1 < len(query) && query[i+1] == '*' {
+			start := i
+			i += 2
+			for i+1 < len(query) && (query[i] != '*' || query[i+1] != '/') {
+				i++
+			}
+			if i+1 < len(query) {
+				i += 2
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if match := postgresStrftimeCall.FindStringSubmatchIndex(query[i:]); match != nil {
+			valueStart, valueEnd := i+match[2], i+match[3]
+			value := query[valueStart:valueEnd]
+			if strings.EqualFold(value, "'now'") {
+				out.WriteString("EXTRACT(EPOCH FROM NOW())::bigint")
+			} else {
+				out.WriteString("EXTRACT(EPOCH FROM ")
+				out.WriteString(value)
+				out.WriteString("::timestamp)::bigint")
+			}
+			i += match[1]
+			continue
+		}
+		if match := postgresAutoincrementColumn.FindStringIndex(query[i:]); match != nil {
+			out.WriteString("BIGSERIAL PRIMARY KEY")
+			i += match[1]
+			continue
+		}
+		if isSQLIdentifierStart(query[i]) {
+			start := i
+			i++
+			for i < len(query) && isSQLIdentifierContinue(query[i]) {
+				i++
+			}
+			token := query[start:i]
+			switch strings.ToUpper(token) {
+			case "INTEGER":
+				if isDDL || isCast {
+					out.WriteString("BIGINT")
+				} else {
+					out.WriteString(token)
+				}
+			case "DATETIME":
+				if isDDL {
+					out.WriteString("TIMESTAMP")
+				} else {
+					out.WriteString(token)
+				}
+			case "BLOB":
+				if isDDL {
+					out.WriteString("BYTEA")
+				} else {
+					out.WriteString(token)
+				}
+			default:
+				out.WriteString(token)
+			}
+			continue
+		}
+		out.WriteByte(query[i])
+		i++
+	}
+	return out.String()
 }
 
 func (d *instrumentedDriver) Open(name string) (driver.Conn, error) {
@@ -319,13 +597,14 @@ func (d *instrumentedDriver) Open(name string) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &instrumentedConn{Conn: conn, prefix: d.prefix, cacheReader: d.cacheReader}, nil
+	return &instrumentedConn{Conn: conn, prefix: d.prefix, cacheReader: d.cacheReader, dialect: d.dialect}, nil
 }
 
 type instrumentedConn struct {
 	driver.Conn
 	prefix      bool
 	cacheReader bool
+	dialect     string
 	refresh     func(context.Context)
 	txMu        sync.Mutex
 	txState     *instrumentedTxState
@@ -428,7 +707,7 @@ func (c *instrumentedConn) ExecContext(ctx context.Context, query string, args [
 	if !ok {
 		return nil, driver.ErrSkip
 	}
-	result, err := execer.ExecContext(ctx, mapServerIdentifiers(query, c.prefix), args)
+	result, err := execer.ExecContext(ctx, rewriteDialectQuery(query, c.dialect), args)
 	observeQuery(query, len(args), start, err)
 	if err == nil {
 		c.noteWrite(ctx, query)
@@ -453,7 +732,7 @@ func (c *instrumentedConn) QueryContext(ctx context.Context, query string, args 
 	if !ok {
 		return nil, driver.ErrSkip
 	}
-	rows, err := queryer.QueryContext(ctx, mapServerIdentifiers(query, c.prefix), args)
+	rows, err := queryer.QueryContext(ctx, rewriteDialectQuery(query, c.dialect), args)
 	observeQueryMetrics(query, start, err)
 	if err != nil {
 		observeDebugQuery(query, len(args), 0, start, err)
@@ -479,7 +758,7 @@ func (c *instrumentedConn) QueryContext(ctx context.Context, query string, args 
 }
 
 func (c *instrumentedConn) Prepare(query string) (driver.Stmt, error) {
-	mapped := mapServerIdentifiers(query, c.prefix)
+	mapped := rewriteDialectQuery(query, c.dialect)
 	stmt, err := c.Conn.Prepare(mapped)
 	if err != nil {
 		return nil, err
@@ -487,7 +766,7 @@ func (c *instrumentedConn) Prepare(query string) (driver.Stmt, error) {
 	return &instrumentedStmt{Stmt: stmt, query: query, prefix: c.prefix, cacheReader: c.cacheReader, conn: c}, nil
 }
 
-// serverObjectName is the single SQLite/libSQL identifier mapping function.
+// serverObjectName is the single local/remote database identifier mapping function.
 func serverObjectName(name string, prefix bool) string {
 	if !prefix || strings.HasPrefix(name, "srv_") {
 		return name
@@ -496,17 +775,18 @@ func serverObjectName(name string, prefix bool) string {
 	case "rate_limits", "idx_rate_limits_window", "rate_limit_events", "idx_rate_limit_events_key_time",
 		"audit_log", "idx_audit_timestamp", "idx_audit_category", "idx_audit_actor_ip", "idx_audit_target",
 		"scheduler_tasks", "scheduler_history", "idx_scheduler_history_task", "idx_scheduler_history_started", "server_scheduler_state",
+		"server_stats", "server_stat_hours",
 		"backups", "idx_backups_created", "ip_blocks", "idx_ip_blocks_expiry", "app_secrets", "idx_app_secrets_name", "pgp_key_metadata",
 		"security_reports", "idx_security_reports_status", "security_thanks", "idx_security_thanks_disclosed_on",
 		"idx_security_thanks_tracking_id", "owners", "api_tokens", "idx_api_tokens_primary", "idx_api_tokens_hash",
-		"idx_api_tokens_prefix", "idx_api_tokens_owner", "idx_api_tokens_active", "idx_api_tokens_owner_name":
+		"idx_api_tokens_prefix", "idx_api_tokens_owner", "idx_api_tokens_active", "idx_api_tokens_owner_name", "idx_api_tokens_public_id":
 		return "srv_" + name
 	default:
 		return name
 	}
 }
 
-// mapServerIdentifiers prefixes known table/index identifiers for libSQL while
+// mapServerIdentifiers prefixes known table/index identifiers for remote engines while
 // leaving string literals and comments untouched.
 func mapServerIdentifiers(query string, prefix bool) string {
 	if !prefix || query == "" {
@@ -588,6 +868,348 @@ func mapServerIdentifiers(query string, prefix bool) string {
 		out.WriteByte(query[i])
 		i++
 	}
+	return out.String()
+}
+
+func rewriteDialectQuery(query, dialect string) string {
+	if query == "" {
+		return query
+	}
+	dialect = normalizeDatabaseDriver(dialect)
+	if dialect == "mysql" {
+		query = rewriteMySQLQuery(query)
+	}
+	if dialect == "postgres" {
+		query = rewritePostgresQuery(query)
+	}
+	if dialect == "mssql" {
+		query = rewriteMSSQLQuery(query)
+	}
+	query = mapServerIdentifiers(query, dialect != "" && dialect != "sqlite")
+	if dialect == "mssql" {
+		query = qualifyMSSQLTables(query)
+	}
+	if dialect != "postgres" && dialect != "mssql" {
+		return query
+	}
+	var out strings.Builder
+	out.Grow(len(query) + 16)
+	parameter := 0
+	for i := 0; i < len(query); {
+		if query[i] == '\'' || query[i] == '"' || query[i] == '`' || query[i] == '[' {
+			open := query[i]
+			close := open
+			if open == '[' {
+				close = ']'
+			}
+			out.WriteByte(query[i])
+			i++
+			for i < len(query) {
+				out.WriteByte(query[i])
+				if query[i] == close {
+					i++
+					if i < len(query) && query[i] == close && open != '[' {
+						out.WriteByte(query[i])
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if query[i] == '-' && i+1 < len(query) && query[i+1] == '-' {
+			start := i
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if query[i] == '/' && i+1 < len(query) && query[i+1] == '*' {
+			start := i
+			i += 2
+			for i+1 < len(query) && (query[i] != '*' || query[i+1] != '/') {
+				i++
+			}
+			if i+1 < len(query) {
+				i += 2
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if query[i] == '?' {
+			parameter++
+			if dialect == "postgres" {
+				out.WriteByte('$')
+			} else {
+				out.WriteString("@p")
+			}
+			out.WriteString(strconv.Itoa(parameter))
+			i++
+			continue
+		}
+		out.WriteByte(query[i])
+		i++
+	}
+	return out.String()
+}
+
+func qualifyMSSQLTables(query string) string {
+	tables := map[string]bool{}
+	for _, table := range []string{
+		"rate_limits", "rate_limit_events", "audit_log", "scheduler_tasks", "scheduler_history", "server_scheduler_state",
+		"backups", "ip_blocks", "app_secrets", "server_stats", "server_stat_hours", "pgp_key_metadata",
+		"security_reports", "security_thanks", "owners", "api_tokens",
+	} {
+		tables[strings.ToLower(serverObjectName(table, true))] = true
+	}
+	var out strings.Builder
+	out.Grow(len(query) + 16)
+	for i := 0; i < len(query); {
+		if query[i] == '\'' || query[i] == '"' || query[i] == '`' || query[i] == '[' {
+			open := query[i]
+			close := open
+			if open == '[' {
+				close = ']'
+			}
+			start := i
+			i++
+			for i < len(query) {
+				if query[i] == close {
+					i++
+					if i < len(query) && query[i] == close && open != '[' {
+						i++
+						continue
+					}
+					break
+				}
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if query[i] == '-' && i+1 < len(query) && query[i+1] == '-' {
+			start := i
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if isSQLIdentifierStart(query[i]) {
+			start := i
+			i++
+			for i < len(query) && isSQLIdentifierContinue(query[i]) {
+				i++
+			}
+			token := query[start:i]
+			out.WriteString(token)
+			if strings.EqualFold(token, "FROM") || strings.EqualFold(token, "JOIN") || strings.EqualFold(token, "INTO") || strings.EqualFold(token, "UPDATE") || strings.EqualFold(token, "REFERENCES") || strings.EqualFold(token, "ON") {
+				spaceStart := i
+				for i < len(query) && (query[i] == ' ' || query[i] == '\n' || query[i] == '\t' || query[i] == '\r') {
+					i++
+				}
+				out.WriteString(query[spaceStart:i])
+				nameStart := i
+				for i < len(query) && isSQLIdentifierContinue(query[i]) {
+					i++
+				}
+				name := query[nameStart:i]
+				if tables[strings.ToLower(name)] {
+					out.WriteString("dbo.")
+				}
+				out.WriteString(name)
+			}
+			continue
+		}
+		out.WriteByte(query[i])
+		i++
+	}
+	return out.String()
+}
+
+func rewriteMSSQLQuery(query string) string {
+	query = rewriteMSSQLUpsert(query)
+	query = mssqlTextPrimaryKey.ReplaceAllString(query, "$1 NVARCHAR(200) PRIMARY KEY")
+	query = mssqlTextForeignKey.ReplaceAllString(query, "$1 NVARCHAR(200) NOT NULL REFERENCES")
+	query = mssqlIndexedText.ReplaceAllString(query, "$1 NVARCHAR(200)")
+	var out strings.Builder
+	out.Grow(len(query) + 24)
+	upperQuery := strings.ToUpper(strings.TrimSpace(query))
+	isCreateTable := strings.HasPrefix(upperQuery, "CREATE TABLE IF NOT EXISTS ")
+	if isCreateTable {
+		query = query[len("CREATE TABLE "):]
+	}
+	for i := 0; i < len(query); {
+		if query[i] == '\'' || query[i] == '"' || query[i] == '`' || query[i] == '[' {
+			open := query[i]
+			close := open
+			if open == '[' {
+				close = ']'
+			}
+			out.WriteByte(query[i])
+			i++
+			for i < len(query) {
+				out.WriteByte(query[i])
+				if query[i] == close {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if query[i] == '-' && i+1 < len(query) && query[i+1] == '-' {
+			start := i
+			for i < len(query) && query[i] != '\n' {
+				i++
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if query[i] == '/' && i+1 < len(query) && query[i+1] == '*' {
+			start := i
+			i += 2
+			for i+1 < len(query) && (query[i] != '*' || query[i+1] != '/') {
+				i++
+			}
+			if i+1 < len(query) {
+				i += 2
+			}
+			out.WriteString(query[start:i])
+			continue
+		}
+		if match := mssqlStrftimeCall.FindStringSubmatchIndex(query[i:]); match != nil {
+			value := strings.Trim(query[i+match[2]:i+match[3]], "'")
+			if strings.EqualFold(query[i+match[2]:i+match[3]], "'now'") {
+				out.WriteString("DATEDIFF_BIG(SECOND, '1970-01-01', SYSUTCDATETIME())")
+			} else if value == "" {
+				out.WriteString("NULL")
+			} else {
+				out.WriteString("DATEDIFF_BIG(SECOND, '1970-01-01', TRY_CONVERT(datetime2, ")
+				out.WriteString(value)
+				out.WriteString("))")
+			}
+			i += match[1]
+			continue
+		}
+		if match := mssqlAutoincrementColumn.FindStringIndex(query[i:]); match != nil {
+			out.WriteString("BIGINT IDENTITY(1,1) PRIMARY KEY")
+			i += match[1]
+			continue
+		}
+		if isSQLIdentifierStart(query[i]) {
+			start := i
+			i++
+			for i < len(query) && isSQLIdentifierContinue(query[i]) {
+				i++
+			}
+			token := query[start:i]
+			switch strings.ToUpper(token) {
+			case "BLOB":
+				out.WriteString("VARBINARY(MAX)")
+			case "DATETIME":
+				out.WriteString("DATETIME2")
+			case "BOOLEAN":
+				out.WriteString("BIT")
+			case "TEXT":
+				out.WriteString("NVARCHAR(MAX)")
+			case "FALSE":
+				out.WriteByte('0')
+			case "TRUE":
+				out.WriteByte('1')
+			case "KEY":
+				prior := strings.ToUpper(strings.TrimSpace(out.String()))
+				if strings.HasSuffix(prior, "PRIMARY") || strings.HasSuffix(prior, "FOREIGN") {
+					out.WriteString(token)
+				} else {
+					out.WriteString("[key]")
+				}
+			case "IF":
+				if isCreateTable && strings.HasPrefix(strings.ToUpper(query[i:]), " NOT EXISTS ") {
+					i += len(" NOT EXISTS ")
+					nameStart := i
+					for i < len(query) && (isSQLIdentifierContinue(query[i]) || query[i] == '.') {
+						i++
+					}
+					name := strings.TrimPrefix(query[nameStart:i], "dbo.")
+					out.WriteString("IF OBJECT_ID(N'dbo.")
+					out.WriteString(serverObjectName(name, true))
+					out.WriteString("', N'U') IS NULL CREATE TABLE dbo.")
+					out.WriteString(serverObjectName(name, true))
+				} else {
+					out.WriteString(token)
+				}
+			default:
+				out.WriteString(token)
+			}
+			continue
+		}
+		out.WriteByte(query[i])
+		i++
+	}
+	return out.String()
+}
+
+func rewriteMSSQLUpsert(query string) string {
+	match := mssqlValuesUpsert.FindStringSubmatch(query)
+	if match == nil {
+		return query
+	}
+	table := serverObjectName(strings.TrimSpace(match[1]), true)
+	columns := strings.Split(match[2], ",")
+	values := strings.Split(match[3], ",")
+	keys := strings.Split(match[4], ",")
+	if len(columns) != len(values) || len(keys) == 0 {
+		return query
+	}
+	for index := range columns {
+		columns[index] = strings.TrimSpace(columns[index])
+		values[index] = strings.TrimSpace(values[index])
+	}
+	for index := range keys {
+		keys[index] = strings.TrimSpace(keys[index])
+	}
+	var out strings.Builder
+	out.WriteString("MERGE INTO dbo.")
+	out.WriteString(table)
+	out.WriteString(" WITH (HOLDLOCK) AS target USING (SELECT ")
+	for index, column := range columns {
+		if index > 0 {
+			out.WriteString(", ")
+		}
+		out.WriteString(values[index])
+		out.WriteString(" AS ")
+		out.WriteString(column)
+	}
+	out.WriteString(") AS source ON ")
+	for index, key := range keys {
+		if index > 0 {
+			out.WriteString(" AND ")
+		}
+		out.WriteString("target.")
+		out.WriteString(key)
+		out.WriteString(" = source.")
+		out.WriteString(key)
+	}
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(match[5])), "UPDATE") {
+		assignments := mssqlExcludedColumn.ReplaceAllString(match[6], "source.$1")
+		out.WriteString(" WHEN MATCHED THEN UPDATE SET ")
+		out.WriteString(assignments)
+	}
+	out.WriteString(" WHEN NOT MATCHED THEN INSERT (")
+	out.WriteString(strings.Join(columns, ", "))
+	out.WriteString(") VALUES (")
+	for index, column := range columns {
+		if index > 0 {
+			out.WriteString(", ")
+		}
+		out.WriteString("source.")
+		out.WriteString(column)
+	}
+	out.WriteString(");")
 	return out.String()
 }
 

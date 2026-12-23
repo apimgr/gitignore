@@ -98,6 +98,7 @@ func TestServerPageCopyIsLocalized(t *testing.T) {
 	sort.Strings(pageNames)
 
 	allowedSharedCopy := map[string]struct{}{
+		"GeoIP:": {}, "Cache:": {},
 		"API": {}, "CLI": {}, "Claude Code": {}, "GitHub": {}, "GitIgnore": {}, "GraphQL": {},
 		"Swagger UI": {}, "OpenAPI JSON": {}, "Documentation": {}, "Server": {}, "Notifications": {}, "1.2.3": {},
 		"Version": {}, "Version 1.2.3 ().": {}, "Version: v1.2.3": {}, "API: /api/v1": {},

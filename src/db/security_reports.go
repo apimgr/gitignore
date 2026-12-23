@@ -38,7 +38,7 @@ func GetPGPKeyMetadata() (PGPKeyMetadata, error) {
 func SavePGPKeyMetadata(metadata PGPKeyMetadata) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO pgp_key_metadata(id, fingerprint, created_at, expires_at, last_rotated_at, keyservers_published, revoked)
 VALUES(1, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint, created_at=excluded.created_at, expires_at=excluded.expires_at, last_rotated_at=excluded.last_rotated_at, keyservers_published=excluded.keyservers_published, revoked=excluded.revoked`, metadata.Fingerprint, metadata.CreatedAt, metadata.ExpiresAt, nullableStringValue(metadata.LastRotatedAt), metadata.KeyserversPublished, metadata.Revoked)
@@ -50,7 +50,7 @@ ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint, created_at=exclu
 func SetPGPKeyserversPublished(state string) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "UPDATE pgp_key_metadata SET keyservers_published = ? WHERE id = 1", state)
 		return err
 	})
@@ -60,7 +60,7 @@ func SetPGPKeyserversPublished(state string) error {
 func RevokePGPKeyMetadata() error {
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "UPDATE pgp_key_metadata SET revoked = TRUE WHERE id = 1")
 		return err
 	})
@@ -108,7 +108,7 @@ func RotatePGPReportBodies(metadata PGPKeyMetadata, reencrypt func([]byte) ([]by
 	if err != nil {
 		return err
 	}
-	err = Write(ctx, func(tx *sql.Tx) error {
+	err = Write(ctx, func(tx Transaction) error {
 		for id, ciphertext := range updated {
 			if _, err := tx.ExecContext(ctx, "UPDATE security_reports SET body_enc = ? WHERE tracking_id = ? AND body_alg = 'pgp'", ciphertext, id); err != nil {
 				return err
@@ -172,10 +172,16 @@ func CleanupClosedSecurityReports(before time.Time) (int64, error) {
 	ctx, cancel := writeCtx()
 	defer cancel()
 	var total int64
+	query := `DELETE FROM security_reports WHERE tracking_id IN (SELECT tracking_id FROM security_reports WHERE closed_at IS NOT NULL AND datetime(closed_at) < datetime(?) LIMIT 500)`
+	cutoff := any(before.UTC().Format(time.RFC3339))
+	if activeDialect == "postgres" {
+		query = `DELETE FROM security_reports WHERE tracking_id IN (SELECT tracking_id FROM security_reports WHERE closed_at IS NOT NULL AND closed_at < ? LIMIT 500)`
+		cutoff = before.UTC()
+	}
 	for {
 		var count int64
-		err := Write(ctx, func(tx *sql.Tx) error {
-			result, err := tx.ExecContext(ctx, `DELETE FROM security_reports WHERE tracking_id IN (SELECT tracking_id FROM security_reports WHERE closed_at IS NOT NULL AND datetime(closed_at) < datetime(?) LIMIT 500)`, before.UTC().Format(time.RFC3339))
+		err := Write(ctx, func(tx Transaction) error {
+			result, err := tx.ExecContext(ctx, query, cutoff)
 			if err != nil {
 				return fmt.Errorf("delete expired security reports: %w", err)
 			}
@@ -270,14 +276,14 @@ func UpdateSecurityReport(trackingID, status, comment string, setComment bool, d
 	}
 	ctx, cancel := writeCtx()
 	defer cancel()
-	err = Write(ctx, func(tx *sql.Tx) error {
+	err = Write(ctx, func(tx Transaction) error {
 		oldStatus, report, err = updateSecurityReportTx(ctx, tx, trackingID, status, comment, setComment, disclosureDate, severity)
 		return err
 	})
 	return oldStatus, report, err
 }
 
-func updateSecurityReportTx(ctx context.Context, tx *sql.Tx, trackingID, status, comment string, setComment bool, disclosureDate, severity string) (oldStatus string, report SecurityReport, err error) {
+func updateSecurityReportTx(ctx context.Context, tx Transaction, trackingID, status, comment string, setComment bool, disclosureDate, severity string) (oldStatus string, report SecurityReport, err error) {
 	var closedAt sql.NullTime
 	if err := tx.QueryRowContext(ctx, `SELECT status, credit_pref, COALESCE(credit_name, ''), severity, closed_at FROM security_reports WHERE tracking_id = ?`, trackingID).Scan(&oldStatus, &report.CreditPreference, &report.CreditName, &report.Severity, &closedAt); err != nil {
 		return "", report, err

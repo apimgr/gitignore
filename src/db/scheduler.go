@@ -80,7 +80,7 @@ FROM scheduler_tasks WHERE id = ?`, taskID)
 func UpsertSchedulerState(st SchedulerState) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO scheduler_tasks
     (id, name, schedule, last_run, last_status, last_error,
@@ -109,7 +109,7 @@ func SetSchedulerEnabled(taskID string, enabled bool) (bool, error) {
 	ctx, cancel := writeCtx()
 	defer cancel()
 	var changed bool
-	err := Write(ctx, func(tx *sql.Tx) error {
+	err := Write(ctx, func(tx Transaction) error {
 		res, err := tx.ExecContext(ctx,
 			"UPDATE scheduler_tasks SET enabled = ? WHERE id = ?",
 			boolToInt(enabled), taskID)
@@ -180,7 +180,7 @@ func ListSchedulerHistory(taskID string, limit int) ([]SchedulerHistory, error) 
 func RecordSchedulerHistory(run SchedulerHistory) error {
 	ctx, cancel := writeCtx()
 	defer cancel()
-	return Write(ctx, func(tx *sql.Tx) error {
+	return Write(ctx, func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO scheduler_history
 		(task_id, started_at, finished_at, status, error, duration_ms)
 		VALUES (?, ?, ?, ?, ?, ?)`, run.TaskID, run.StartedAt.UTC().Unix(), run.Finished.UTC().Unix(), run.Status, nullableError(run.Error), run.Duration.Milliseconds())
@@ -206,11 +206,17 @@ func CleanupExpiredTokens() (int64, error) {
 		"DELETE FROM rate_limits WHERE rowid IN (SELECT rowid FROM rate_limits WHERE window_start < strftime('%s', 'now') - 3600 LIMIT 500)",
 		"DELETE FROM rate_limit_events WHERE rowid IN (SELECT rowid FROM rate_limit_events WHERE occurred_at < (strftime('%s', 'now') - 3600) * 1000 LIMIT 500)",
 	}
+	if activeDialect == "postgres" {
+		stmts = []string{
+			"DELETE FROM rate_limits WHERE key IN (SELECT key FROM rate_limits WHERE window_start < strftime('%s', 'now') - 3600 LIMIT 500)",
+			"DELETE FROM rate_limit_events WHERE id IN (SELECT id FROM rate_limit_events WHERE occurred_at < (strftime('%s', 'now') - 3600) * 1000 LIMIT 500)",
+		}
+	}
 	for {
 		var batch int64
 		for _, q := range stmts {
 			var count int64
-			err := Write(ctx, func(tx *sql.Tx) error {
+			err := Write(ctx, func(tx Transaction) error {
 				res, err := tx.ExecContext(ctx, q)
 				if err != nil {
 					return err

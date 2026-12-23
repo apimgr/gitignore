@@ -13,7 +13,7 @@ Jenkinsfile
 # Runtime volume data (NEVER include in image)
 volumes/
 
-# Build output (container builds from source)
+# Existing build artifacts are not image inputs.
 binaries/
 releases/
 

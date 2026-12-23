@@ -4,11 +4,37 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 )
+
+func TestHealthDegradedReasonsAreStableAndTyped(t *testing.T) {
+	resetConfigHealth()
+	t.Cleanup(resetConfigHealth)
+	markConfigHealth(ConfigHealthMigrationFailed)
+	markConfigHealth(ConfigHealthServerTokenInvalid)
+	markConfigHealth(ConfigHealthConflict)
+	got := HealthDegradedReasons()
+	want := []string{"server_token_invalid", "config_conflict", "config_migration_failed"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("health reasons = %#v, want %#v", got, want)
+	}
+}
+
+func TestNormalizeDatabaseDriverFamilies(t *testing.T) {
+	cases := map[string]string{
+		"sqlite3": "sqlite", "turso": "libsql", "pgsql": "postgres",
+		"mariadb": "mysql", "mssql": "mssql",
+	}
+	for input, want := range cases {
+		if got := normalizeDatabaseDriver(input); got != want {
+			t.Errorf("normalizeDatabaseDriver(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
 
 func TestParseBool(t *testing.T) {
 	cases := []struct {

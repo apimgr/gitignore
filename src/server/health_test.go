@@ -297,7 +297,7 @@ func TestHealthzJSONShape(t *testing.T) {
 
 	required := []string{
 		"project", "status", "version", "go_version", "build",
-		"uptime", "mode", "timestamp", "features", "checks", "stats",
+		"uptime", "mode", "db_type", "db_locality", "timestamp", "features", "checks", "stats",
 	}
 	for _, key := range required {
 		if _, ok := payload[key]; !ok {
@@ -317,6 +317,26 @@ func TestHealthzJSONShape(t *testing.T) {
 	}
 	if resp.GoVersion == "" {
 		t.Errorf("go_version must be populated")
+	}
+	if resp.DBType != "sqlite" || resp.DBLocality != "local" {
+		t.Errorf("database metadata = %q/%q, want sqlite/local", resp.DBType, resp.DBLocality)
+	}
+	if resp.Features.GeoIP != "active" {
+		t.Errorf("GeoIP feature = %q, want active", resp.Features.GeoIP)
+	}
+	if resp.Features.Cache.Fallback {
+		t.Error("cache fallback is enabled without an external cache failure")
+	}
+}
+
+func TestNormalizedHealthDatabaseType(t *testing.T) {
+	for input, want := range map[string]string{
+		"sqlite3": "sqlite", "turso": "libsql", "postgresql": "postgres",
+		"mariadb": "mysql", "MSSQL": "mssql",
+	} {
+		if got := normalizedHealthDatabaseType(input); got != want {
+			t.Errorf("normalizedHealthDatabaseType(%q) = %q, want %q", input, got, want)
+		}
 	}
 }
 
@@ -394,7 +414,7 @@ func TestHealthzContentNegotiation(t *testing.T) {
 		wantCT    string
 		needle    string
 	}{
-		{"browser html", "/server/healthz", "text/html", "Mozilla/5.0", "text/html", "<!DOCTYPE html>"},
+		{"browser html", "/server/healthz", "text/html", "Mozilla/5.0", "text/html", "sqlite"},
 		{"explicit plain", "/server/healthz", "text/plain", "", "text/plain", "Status:"},
 		{"curl plain", "/server/healthz", "", "curl/8.0.1", "text/plain", "Status:"},
 		{"api json our-cli", "/api/v1/server/healthz", "", "gitignore-cli/1.0", "application/json", `"status"`},
@@ -420,7 +440,7 @@ func TestHealthzTextSections(t *testing.T) {
 	rec := doHealth(s, "/api/v1/server/healthz", "text/plain", "")
 	body := rec.Body.String()
 	for _, needle := range []string{
-		"# 1. Project", "project.name:", "checks.database:", "stats.requests_total:",
+		"# 1. Project", "project.name:", "db_type: sqlite", "db_locality: local", "features.geoip: active", "features.cache.fallback: false", "checks.database:", "stats.requests_total:",
 	} {
 		if !strings.Contains(body, needle) {
 			t.Errorf("text body missing %q", needle)

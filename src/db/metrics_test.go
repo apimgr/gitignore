@@ -223,6 +223,134 @@ func TestMapServerIdentifiers(t *testing.T) {
 	}
 }
 
+func TestRewriteDialectQuery(t *testing.T) {
+	query := "SELECT * FROM owners WHERE id = ? AND note = '?' -- ?\nAND name = ?"
+	for _, test := range []struct {
+		dialect string
+		want    string
+	}{
+		{"sqlite", "SELECT * FROM owners WHERE id = ? AND note = '?' -- ?\nAND name = ?"},
+		{"postgres", "SELECT * FROM srv_owners WHERE id = $1 AND note = '?' -- ?\nAND name = $2"},
+		{"mssql", "SELECT * FROM dbo.srv_owners WHERE id = @p1 AND note = '?' -- ?\nAND name = @p2"},
+		{"mysql", "SELECT * FROM srv_owners WHERE id = ? AND note = '?' -- ?\nAND name = ?"},
+	} {
+		if got := rewriteDialectQuery(query, test.dialect); got != test.want {
+			t.Errorf("rewriteDialectQuery(%q) = %q, want %q", test.dialect, got, test.want)
+		}
+	}
+}
+
+func TestRewritePostgresSchemaAndLegacyTimestampQueries(t *testing.T) {
+	tests := []struct {
+		query string
+		want  string
+	}{
+		{
+			"CREATE TABLE IF NOT EXISTS rate_limit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at INTEGER NOT NULL, payload BLOB)",
+			"CREATE TABLE IF NOT EXISTS srv_rate_limit_events (id BIGSERIAL PRIMARY KEY, occurred_at BIGINT NOT NULL, payload BYTEA)",
+		},
+		{
+			"ALTER TABLE security_reports ADD COLUMN contact_enc BLOB",
+			"ALTER TABLE srv_security_reports ADD COLUMN contact_enc BYTEA",
+		},
+		{
+			"SELECT CAST(strftime('%s', last_run) AS INTEGER) FROM scheduler_tasks WHERE created_at < strftime('%s', 'now')",
+			"SELECT CAST(EXTRACT(EPOCH FROM last_run::timestamp)::bigint AS BIGINT) FROM srv_scheduler_tasks WHERE created_at < EXTRACT(EPOCH FROM NOW())::bigint",
+		},
+		{
+			"SELECT 'INTEGER DATETIME BLOB strftime(''x'')' AS note FROM owners",
+			"SELECT 'INTEGER DATETIME BLOB strftime(''x'')' AS note FROM srv_owners",
+		},
+	}
+	for _, test := range tests {
+		if got := rewriteDialectQuery(test.query, "postgres"); got != test.want {
+			t.Errorf("rewriteDialectQuery(%q) = %q, want %q", test.query, got, test.want)
+		}
+	}
+}
+
+func TestRewriteMySQLConflictUpserts(t *testing.T) {
+	tests := []struct {
+		query string
+		want  string
+	}{
+		{
+			"INSERT INTO app_secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+			"INSERT INTO srv_app_secrets (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)",
+		},
+		{
+			"INSERT INTO security_thanks (tracking_id, credit) VALUES (?, ?) ON CONFLICT(tracking_id) DO NOTHING",
+			"INSERT INTO srv_security_thanks (tracking_id, credit) VALUES (?, ?) ON DUPLICATE KEY UPDATE tracking_id = tracking_id",
+		},
+	}
+	for _, test := range tests {
+		if got := rewriteDialectQuery(test.query, "mysql"); got != test.want {
+			t.Errorf("rewriteDialectQuery(%q) = %q, want %q", test.query, got, test.want)
+		}
+	}
+}
+
+func TestRewriteMySQLSchema(t *testing.T) {
+	if got := rewriteDialectQuery("CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 1)", "mysql"); got != "CREATE TABLE IF NOT EXISTS srv_rate_limits (`key` VARCHAR(191) PRIMARY KEY, count BIGINT NOT NULL DEFAULT 1)" {
+		t.Fatalf("rewriteDialectQuery(mysql primary key) = %q", got)
+	}
+	query := "CREATE TABLE IF NOT EXISTS rate_limit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')), payload BLOB)"
+	want := "CREATE TABLE IF NOT EXISTS srv_rate_limit_events (id BIGINT AUTO_INCREMENT PRIMARY KEY, occurred_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP()), payload LONGBLOB)"
+	if got := rewriteDialectQuery(query, "mysql"); got != want {
+		t.Fatalf("rewriteDialectQuery(mysql) = %q, want %q", got, want)
+	}
+	index := "CREATE UNIQUE INDEX idx_api_tokens_primary ON srv_api_tokens(owner_id) WHERE kind = 'primary' AND revoked_at IS NULL"
+	if got := rewriteDialectQuery(index, "mysql"); got != "CREATE UNIQUE INDEX srv_idx_api_tokens_primary ON srv_api_tokens(owner_id(191))" {
+		t.Fatalf("rewriteDialectQuery(mysql partial index) = %q", got)
+	}
+	if got := rewriteDialectQuery("SELECT key, occurred_at FROM rate_limit_events WHERE occurred_at > ? ORDER BY key, occurred_at", "mysql"); got != "SELECT `key`, occurred_at FROM srv_rate_limit_events WHERE occurred_at > ? ORDER BY `key`, occurred_at" {
+		t.Fatalf("rewriteDialectQuery(mysql reserved key) = %q", got)
+	}
+}
+
+func TestRewriteMSSQLSchema(t *testing.T) {
+	tests := []struct {
+		query string
+		want  string
+	}{
+		{
+			"CREATE TABLE IF NOT EXISTS rate_limit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at INTEGER NOT NULL, payload BLOB)",
+			"IF OBJECT_ID(N'dbo.srv_rate_limit_events', N'U') IS NULL CREATE TABLE dbo.srv_rate_limit_events (id BIGINT IDENTITY(1,1) PRIMARY KEY, occurred_at INTEGER NOT NULL, payload VARBINARY(MAX))",
+		},
+		{
+			"SELECT strftime('%s', 'now') FROM owners WHERE id = ?",
+			"SELECT DATEDIFF_BIG(SECOND, '1970-01-01', SYSUTCDATETIME()) FROM dbo.srv_owners WHERE id = @p1",
+		},
+	}
+	for _, test := range tests {
+		if got := rewriteDialectQuery(test.query, "mssql"); got != test.want {
+			t.Errorf("rewriteDialectQuery(%q) = %q, want %q", test.query, got, test.want)
+		}
+	}
+	upsert := "INSERT INTO app_secrets(name, value, updated_at) VALUES(?, ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+	want := "MERGE INTO dbo.srv_app_secrets WITH (HOLDLOCK) AS target USING (SELECT @p1 AS name, @p2 AS value, @p3 AS updated_at) AS source ON target.name = source.name WHEN MATCHED THEN UPDATE SET value = source.value, updated_at = source.updated_at WHEN NOT MATCHED THEN INSERT (name, value, updated_at) VALUES (source.name, source.value, source.updated_at);"
+	if got := rewriteDialectQuery(upsert, "mssql"); got != want {
+		t.Fatalf("rewriteDialectQuery(mssql upsert) = %q, want %q", got, want)
+	}
+	qualified := "SELECT * FROM dbo.srv_owners WHERE note = 'FROM srv_owners' AND id = @p1"
+	if got := rewriteDialectQuery("SELECT * FROM owners WHERE note = 'FROM srv_owners' AND id = ?", "mssql"); got != qualified {
+		t.Fatalf("rewriteDialectQuery(mssql schema qualification) = %q, want %q", got, qualified)
+	}
+}
+
+func TestRemoteSQLDriversAreRegisteredBehindMetricsBoundary(t *testing.T) {
+	for _, driverName := range []string{"postgres", "mysql", "mssql"} {
+		database, err := sql.Open(registerMetricsDriverFor(driverName), "")
+		if err != nil {
+			t.Errorf("open %s metrics driver: %v", driverName, err)
+			continue
+		}
+		if err := database.Close(); err != nil {
+			t.Errorf("close %s metrics driver: %v", driverName, err)
+		}
+	}
+}
+
 func TestMetricsDriverObservesQueries(t *testing.T) {
 	type event struct {
 		operation string

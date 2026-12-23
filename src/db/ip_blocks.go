@@ -46,7 +46,7 @@ func LoadIPBlocks(now time.Time) ([]IPBlock, error) {
 }
 
 func SaveIPBlock(block IPBlock) error {
-	return Write(context.Background(), func(tx *sql.Tx) error {
+	return Write(context.Background(), func(tx Transaction) error {
 		_, err := tx.Exec(`INSERT INTO ip_blocks(ip, cidr, type, reason, blocked_at, expires_at, offense_count, auto_blocked)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(ip) DO UPDATE SET cidr=excluded.cidr, type=excluded.type, reason=excluded.reason,
@@ -57,7 +57,7 @@ blocked_at=excluded.blocked_at, expires_at=excluded.expires_at, offense_count=ex
 }
 
 func DeleteIPBlock(ip string) error {
-	return Write(context.Background(), func(tx *sql.Tx) error {
+	return Write(context.Background(), func(tx Transaction) error {
 		_, err := tx.Exec("DELETE FROM ip_blocks WHERE ip = ?", ip)
 		return err
 	})
@@ -92,7 +92,7 @@ func ExpireIPBlocks(now time.Time) ([]IPBlock, error) {
 	}); err != nil {
 		return expired, err
 	}
-	if err := Write(context.Background(), func(tx *sql.Tx) error {
+	if err := Write(context.Background(), func(tx Transaction) error {
 		_, err := tx.Exec("DELETE FROM ip_blocks WHERE expires_at <= ?", now.UTC().Unix())
 		return err
 	}); err != nil {

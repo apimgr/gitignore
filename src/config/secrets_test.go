@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -396,6 +397,166 @@ func TestDNSCredentialsEncryptOnLoadAndRotate(t *testing.T) {
 	}
 }
 
+func TestLegacyEncryptedDNSCredentialsMigrateToSecrets(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	secretsPath := filepath.Join(dir, "secrets.yml")
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x36}, 32))
+	legacy, err := encryptDNSCredential(key, `{"CF_DNS_API_TOKEN":"legacy-dns-token"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configData := "server:\n  ssl:\n    letsencrypt:\n      provider: cloudflare\n      credentials_encrypted: " + legacy + "\n"
+	if err := os.WriteFile(configPath, []byte(configData), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretsPath, []byte("server:\n  security:\n    encryption_key: "+key+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if got := cfg.Server.SSL.LetsEncrypt.DNSCredentials["CF_DNS_API_TOKEN"]; got != "legacy-dns-token" {
+		t.Fatalf("runtime credential = %q", got)
+	}
+	stored, err := os.ReadFile(secretsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(stored, []byte("legacy-dns-token")) || !bytes.Contains(stored, []byte("enc:v1:")) {
+		t.Fatal("migrated DNS credential was not encrypted at rest")
+	}
+	current, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(current, []byte("credentials_encrypted")) {
+		t.Fatal("legacy encrypted credential remains in server.yml")
+	}
+	backup, err := os.ReadFile(configPath + ".bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(backup, []byte(legacy)) {
+		t.Fatal("server.yml.bak does not preserve the legacy encrypted value")
+	}
+}
+
+func TestLegacyEncryptedDNSCredentialsFailurePreservesSource(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x48}, 32))
+	legacy, err := encryptDNSCredential(key, `{"CF_DNS_API_TOKEN":"legacy-dns-token"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configData := "server:\n  ssl:\n    letsencrypt:\n      provider: invalid/provider\n      credentials_encrypted: " + legacy + "\n"
+	if err := os.WriteFile(configPath, []byte(configData), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  security:\n    encryption_key: "+key+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(configPath); err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	current, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(current, []byte(legacy)) {
+		t.Fatal("failed migration did not preserve the encrypted source value")
+	}
+	backup, err := os.ReadFile(configPath + ".bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(backup, []byte(legacy)) {
+		t.Fatal("backup does not preserve the failed encrypted value")
+	}
+	if got := HealthDegradedReasons(); !reflect.DeepEqual(got, []string{string(ConfigHealthMigrationFailed)}) {
+		t.Fatalf("health reasons = %#v", got)
+	}
+}
+
+func TestLegacyEncryptedDNSCredentialsInDropinMigratesToSecrets(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	areaDir := filepath.Join(dir, "yaml.d")
+	if err := os.MkdirAll(areaDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x6a}, 32))
+	legacy, err := encryptDNSCredential(key, `{"CF_DNS_API_TOKEN":"dropin-dns-token"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := "server:\n  ssl:\n    letsencrypt:\n      dns_provider: cloudflare\n"
+	dropin := "server:\n  ssl:\n    letsencrypt:\n      credentials_encrypted: " + legacy + "\n"
+	if err := os.WriteFile(configPath, []byte(server), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dropinPath := filepath.Join(areaDir, "20-dns.yml")
+	if err := os.WriteFile(dropinPath, []byte(dropin), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  security:\n    encryption_key: "+key+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if got := cfg.Server.SSL.LetsEncrypt.DNSCredentials["CF_DNS_API_TOKEN"]; got != "dropin-dns-token" {
+		t.Fatalf("runtime credential = %q", got)
+	}
+	current, err := os.ReadFile(dropinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(current, []byte("credentials_encrypted")) {
+		t.Fatal("legacy encrypted credential remains in the drop-in")
+	}
+	backup, err := os.ReadFile(dropinPath + ".bak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(backup, []byte(legacy)) {
+		t.Fatal("drop-in backup does not preserve the legacy encrypted value")
+	}
+}
+
+func TestLegacyEncryptedDNSCredentialsRejectExistingNameCollision(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x59}, 32))
+	legacy, err := encryptDNSCredential(key, `{"CF_DNS_API_TOKEN":"legacy-dns-token"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root, secrets yaml.Node
+	if err := yaml.Unmarshal([]byte("server:\n  ssl:\n    letsencrypt:\n      dns_provider: cloudflare\n      credentials_encrypted: "+legacy+"\n"), &root); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte("server:\n  security:\n    encryption_key: "+key+"\n  ssl:\n    letsencrypt:\n      dns_credentials:\n        CF_DNS_API_TOKEN: existing\n"), &secrets); err != nil {
+		t.Fatal(err)
+	}
+	secretValues := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if _, _, err := migrateLegacyEncryptedDNS(root.Content[0], secrets.Content[0], secretValues, ""); err == nil {
+		t.Fatal("expected a credential name collision to fail migration")
+	}
+	if mappingConfigPath(root.Content[0], []string{"server", "ssl", "letsencrypt", "credentials_encrypted"}) == nil {
+		t.Fatal("failed collision migration removed the legacy source")
+	}
+}
+
+func TestDecodeLegacyDNSCredentialsRejectsInvalidObjects(t *testing.T) {
+	for _, input := range []string{`[]`, `{"A":1}`, `{"A":"one","A":"two"}`, `{"A":"one"} trailing`} {
+		if err := decodeLegacyDNSCredentials(input, make(map[string]string)); err == nil {
+			t.Errorf("decodeLegacyDNSCredentials(%q) unexpectedly succeeded", input)
+		}
+	}
+}
+
 func TestBackupEncryptionPasswordLoadsAndPersistsOnlyInSecrets(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "server.yml")
@@ -501,5 +662,96 @@ func TestLoadSensitiveSecretsGeneratesAndPersistsWebhookSecret(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "generic_secret: "+secret) || !strings.Contains(string(data), "https://hooks.example.test/events") {
 		t.Fatal("webhook URL and signing secret were not persisted in secrets.yml")
+	}
+}
+
+func TestLoadFileReportsInvalidServerTokenWithoutUsingIt(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	secretsPath := filepath.Join(dir, "secrets.yml")
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 8080\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secretsPath, []byte("server:\n  token: adm_invalid\n  security:\n    encryption_key: "+key+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(configPath)
+	if err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if cfg.Server.Token != "" {
+		t.Fatal("invalid operator token remained available to authentication")
+	}
+	if got := HealthDegradedReasons(); !reflect.DeepEqual(got, []string{string(ConfigHealthServerTokenInvalid)}) {
+		t.Fatalf("health reasons = %#v", got)
+	}
+}
+
+func TestLoadFileReportsUnreadableSecrets(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 8080\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server: [broken\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(configPath); err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if got := HealthDegradedReasons(); !reflect.DeepEqual(got, []string{string(ConfigHealthSecretsUnreadable)}) {
+		t.Fatalf("health reasons = %#v", got)
+	}
+}
+
+func TestLoadFileReportsConflictingDatabaseAliases(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	contents := "server:\n  ssl:\n    dns01:\n      provider: cloudflare\n    letsencrypt:\n      provider: route53\n"
+	if err := os.WriteFile(configPath, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(configPath); err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if got := HealthDegradedReasons(); !reflect.DeepEqual(got, []string{string(ConfigHealthConflict)}) {
+		t.Fatalf("health reasons = %#v", got)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "provider: cloudflare") || !strings.Contains(string(data), "provider: route53") {
+		t.Fatal("conflicting aliases were not preserved")
+	}
+}
+
+func TestLoadFileReportsMigrationFailure(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  title: Legacy title\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(configPath+".bak", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFile(configPath); err != nil {
+		t.Fatalf("LoadFile: %v", err)
+	}
+	if got := HealthDegradedReasons(); !reflect.DeepEqual(got, []string{string(ConfigHealthMigrationFailed)}) {
+		t.Fatalf("health reasons = %#v", got)
+	}
+}
+
+func TestValidOperatorTokenRequiresExactFormat(t *testing.T) {
+	valid := "adm_" + strings.Repeat("aZ09", 8)
+	if !validOperatorToken(valid) {
+		t.Fatal("valid operator token was rejected")
+	}
+	for _, invalid := range []string{"", "adm_short", "adm_" + strings.Repeat("x", 31), "adm_" + strings.Repeat("x", 31) + "-"} {
+		if validOperatorToken(invalid) {
+			t.Errorf("invalid operator token %q was accepted", invalid)
+		}
 	}
 }

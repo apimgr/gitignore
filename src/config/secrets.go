@@ -408,6 +408,22 @@ func generateOperatorToken() (string, error) {
 	return generatePrefixedToken("adm_")
 }
 
+func validOperatorToken(token string) bool {
+	if len(token) != len("adm_")+32 || !strings.HasPrefix(token, "adm_") {
+		return false
+	}
+	for _, value := range token[len("adm_"):] {
+		if value < 'A' || value > 'Z' {
+			if value < 'a' || value > 'z' {
+				if value < '0' || value > '9' {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 func generatePrefixedToken(prefix string) (string, error) {
 	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 	const limit = 248

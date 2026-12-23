@@ -128,7 +128,7 @@ func openRemoteSQLiteCache(ctx context.Context, remote *sql.DB, remoteDSN string
 		_ = reader.Close()
 		return nil, true, err
 	}
-	if err := writeWithDB(ctx, writer, true, "local cache schema", func(tx *sql.Tx) error {
+	if err := writeWithDB(ctx, writer, "sqlite", "local cache schema", func(tx Transaction) error {
 		if err := migrateSchema(ctx, tx); err != nil {
 			return err
 		}
@@ -187,7 +187,7 @@ auto_blocked INTEGER NOT NULL DEFAULT 1)`); err != nil {
 }
 
 func (c *remoteSQLiteCache) readLastSync(ctx context.Context) error {
-	err := writeWithDB(ctx, c.writer, true, "local cache metadata schema", func(tx *sql.Tx) error {
+	err := writeWithDB(ctx, c.writer, "sqlite", "local cache metadata schema", func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS cache_metadata (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
 		return err
 	})
@@ -298,7 +298,7 @@ func (c *remoteSQLiteCache) failSyncFetch(keepDirty bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
-	err := writeWithDB(ctx, c.writer, true, "restore local cache metadata", func(tx *sql.Tx) error {
+	err := writeWithDB(ctx, c.writer, "sqlite", "restore local cache metadata", func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "INSERT INTO cache_metadata(name, value) VALUES ('dirty', '0') ON CONFLICT(name) DO UPDATE SET value = excluded.value")
 		return err
 	})
@@ -314,7 +314,7 @@ func (c *remoteSQLiteCache) failSyncFetch(keepDirty bool) {
 
 func (c *remoteSQLiteCache) applySnapshot(ctx context.Context, rowsByTable map[string][][]any, syncedAt time.Time) error {
 	stamp := syncedAt.UTC().Format(time.RFC3339Nano)
-	return writeWithDB(ctx, c.writer, true, "atomic local cache reconciliation", func(tx *sql.Tx) error {
+	return writeWithDB(ctx, c.writer, "sqlite", "atomic local cache reconciliation", func(tx Transaction) error {
 		for _, table := range cacheTables {
 			columns, ok := c.cacheColumns(table)
 			if !ok || len(columns) == 0 {
@@ -371,7 +371,7 @@ func (c *remoteSQLiteCache) beginSyncApply(ctx context.Context) error {
 	c.syncing = true
 	c.dirty = true
 	c.mu.Unlock()
-	err := writeWithDB(ctx, c.writer, true, "mark local cache dirty", func(tx *sql.Tx) error {
+	err := writeWithDB(ctx, c.writer, "sqlite", "mark local cache dirty", func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "INSERT INTO cache_metadata(name, value) VALUES ('dirty', '1') ON CONFLICT(name) DO UPDATE SET value = excluded.value")
 		return err
 	})
@@ -395,7 +395,7 @@ func (c *remoteSQLiteCache) beginSyncFetch(ctx context.Context, keepDirty bool) 
 	if !keepDirty {
 		return nil
 	}
-	err := writeWithDB(ctx, c.writer, true, "mark local cache dirty", func(tx *sql.Tx) error {
+	err := writeWithDB(ctx, c.writer, "sqlite", "mark local cache dirty", func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "INSERT INTO cache_metadata(name, value) VALUES ('dirty', '1') ON CONFLICT(name) DO UPDATE SET value = excluded.value")
 		return err
 	})
@@ -477,7 +477,7 @@ func (c *remoteSQLiteCache) markDirty(ctx context.Context) error {
 	c.mu.Lock()
 	c.dirty = true
 	c.mu.Unlock()
-	return writeWithDB(ctx, c.writer, true, "mark local cache dirty", func(tx *sql.Tx) error {
+	return writeWithDB(ctx, c.writer, "sqlite", "mark local cache dirty", func(tx Transaction) error {
 		_, err := tx.ExecContext(ctx, "INSERT INTO cache_metadata(name, value) VALUES ('dirty', '1') ON CONFLICT(name) DO UPDATE SET value = excluded.value")
 		return err
 	})
@@ -492,7 +492,7 @@ func (c *remoteSQLiteCache) invalidateCache(ctx context.Context) error {
 	for _, table := range cacheTables {
 		for {
 			var deleted int64
-			err := writeWithDB(ctx, c.writer, true, "invalidate local cache", func(tx *sql.Tx) error {
+			err := writeWithDB(ctx, c.writer, "sqlite", "invalidate local cache", func(tx Transaction) error {
 				result, err := tx.ExecContext(ctx, `DELETE FROM "`+table+`" WHERE rowid IN (SELECT rowid FROM "`+table+`" LIMIT 500)`)
 				if err != nil {
 					return err

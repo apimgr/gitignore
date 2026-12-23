@@ -32,7 +32,7 @@ func TestSQLiteReadersAndWritersDoNotReturnBusyErrors(t *testing.T) {
 		go func(id int) {
 			defer workers.Done()
 			for ctx.Err() == nil {
-				if err := Write(ctx, func(tx *sql.Tx) error {
+				if err := Write(ctx, func(tx Transaction) error {
 					_, err := tx.Exec("INSERT INTO concurrency_probe(writer) VALUES (?)", id)
 					return err
 				}); err != nil {

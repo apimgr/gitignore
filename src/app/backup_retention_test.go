@@ -213,7 +213,7 @@ func TestScheduledFullBackupNameNeverReusesSameDayName(t *testing.T) {
 
 func writeRetentionArchive(t *testing.T, path, archiveType, baseName, baseChecksum string, encrypted bool, password string) string {
 	t.Helper()
-	archive, err := buildBackupArchiveAt(nil, encrypted, time.Now().UTC(), archiveType, baseName, baseChecksum, nil)
+	archive, err := buildBackupArchiveAt(nil, encrypted, time.Now().UTC(), archiveType, baseName, baseChecksum, nil, "sqlite")
 	if err != nil {
 		t.Fatal(err)
 	}

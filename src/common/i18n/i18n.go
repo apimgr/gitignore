@@ -155,9 +155,8 @@ func Direction(lang string) string {
 	return "ltr"
 }
 
-// LocaleJSON returns the raw embedded JSON for lang, used to serve
-// /locales/{lang}.json to the frontend. The bool is false for unsupported
-// languages.
+// LocaleJSON returns the raw embedded JSON for lang. The bool is false for
+// unsupported languages.
 func LocaleJSON(lang string) ([]byte, bool) {
 	data, ok := rawLocales[normalize(lang)]
 	return data, ok

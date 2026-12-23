@@ -78,7 +78,7 @@ Validate the documentation with MkDocs and keep generated files in a project-sco
 project_tmp_dir="${TMPDIR:-$HOME/.local/tmp}/apimgr/gitignore"
 mkdir -p "$project_tmp_dir/runs"
 temp_dir=$(mktemp -d "$project_tmp_dir/runs/gitignore-docs-XXXXXX")
-trap 'rm -rf -- "$temp_dir"' EXIT
+trap 'rm -r -- "$temp_dir"' EXIT
 python -m mkdocs build --strict --site-dir "$temp_dir/site"
 ```
 

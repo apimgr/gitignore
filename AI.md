@@ -1,4 +1,4 @@
-# {PROJECT_NAME} GO API Specification - 0.0.202701021853
+# {PROJECT_NAME} GO API Specification - 0.0.202701021952
 
 **Name**: {project_name}
 
@@ -789,12 +789,12 @@ The keys are `smtp.mx.*`, `smtp.submission.*` and `smtp.smtps.*` and the overrid
 | **Shell context values** | In GitHub Actions, Gitea Actions and Forgejo Actions, pass every `github.*` value used by a `run:` script through that step's `env:` map and use the shell variable. Never interpolate a context expression directly into shell text. This rule covers `run:` scripts; provider expressions in YAML fields such as `if:`, `with:` and `env:` remain valid. |
 | **NEVER use Makefile in CI** | Workflows have explicit commands with all env vars |
 | **GitHub/Gitea/Jenkins must match** | Same platforms, same env vars, same logic |
-| **VERSION precedence** | CI release = the pushed stable tag (`MAJOR.MINOR.PATCH`, optional leading `v` or `V`) with that letter stripped; CI beta = the pushed `-beta` tag (`YYYYMMDDHHMMSS-beta`, or `MAJOR.MINOR.PATCH-beta` with an optional leading `v` or `V`) with that letter stripped; CI devel = short commit id; CI never reads `release.txt`; local Makefile builds = `VERSION` env (user override, AI never sets it) > non-empty `release.txt` > devel rule (short commit id; outside git the UTC build time `%Y%m%d%H%M`) |
+| **VERSION precedence** | CI release = the pushed stable tag (`MAJOR.MINOR.PATCH`, optional leading `v` or `V`) with that letter stripped; CI beta, alpha and devel = the pushed `-beta`, `-alpha` or `-devel` tag (`YYYYMMDDHHMMSS-{channel}`, or `MAJOR.MINOR.PATCH-{channel}` with an optional leading `v` or `V`) with that letter stripped; CI daily = short commit id; CI never reads `release.txt`; local Makefile builds = `VERSION` env (user override, AI never sets it) > non-empty `release.txt` > untagged rule (short commit id; outside git the UTC build time `%Y%m%d%H%M`) |
 | **Generated text is fully expanded** | Release notes, release names and descriptions, asset names and links, labels and any other text a workflow generates MUST contain real values, never a literal `${VAR}`, `${{ … }}` or a spec placeholder such as `{project_name}`. Shell: build a file with an unquoted heredoc or `printf` (a quoted heredoc is only for text that must stay literal). GitHub/Gitea/Forgejo YAML values use `${{ env.X }}`; shell `${X}` is not expanded there. GitLab keywords outside `script:` (`release:` name, description and assets, `artifacts:paths`) expand only `$VAR` / `${VAR}`, never `${VAR:0:7}` or `${VAR#v}`: compute the value in an upstream job and pass it with a dotenv report. Jenkins: Groovy `"…"` strings interpolate, `'…'` strings do not. Any workflow that builds its own notes or description file runs the guard step below before publishing |
 | **LDFLAGS** | `-s -w -X 'main.Version=...' -X 'main.CommitID=...' -X 'main.BuildEpoch=...' -X 'main.OfficialSite=...'` (BuildDate is derived from BuildEpoch at runtime, not embedded) |
-| **Docker builds on every non-documentation push to `main`** | A non-documentation push to `main` builds the Docker image; version tags and `*-beta` tags build it too. No other branch is ever pushed (branches are local and temporary) |
-| **Docker tags** | Any non-documentation push to `main` → `{commit_id}`; a `*-beta` tag → adds `beta`; tag → `{version}`, `latest`, `{yymm}`, `{commit_id}` |
-| **The `:devel` image is built only by the Docker pipeline** | GitHub/Gitea/Forgejo `docker.yml` `build-devel`, GitLab `docker:devel`, and Jenkins `Docker: Devel` build from `docker/Dockerfile.dev` on non-documentation pushes to `main` and the daily schedule; Jenkins has global 3am and 4am timers, so its `main`-branch Docker stage runs at both times, while the standalone `devel.yml` workflows and Jenkins 3am stage also publish rolling platform-binary release artifacts |
+| **Docker builds on every non-documentation push to `main`** | A non-documentation push to `main` builds the Docker image; version tags (stable, `-beta`, `-alpha` and `-devel`) build it too. No other branch is ever pushed (branches are local and temporary) |
+| **Docker tags** | Any non-documentation push to `main` → `{commit_id}`; a `*-beta`, `*-alpha` or `*-devel` tag → `{version}`, `{commit_id}`, plus `beta` or `alpha` for those two (a `*-devel` tag never moves `:devel`); tag → `{version}`, `latest`, `{yymm}`, `{commit_id}` |
+| **The `:devel` image is built only by the Docker pipeline** | GitHub/Gitea/Forgejo `docker.yml` `build-devel`, GitLab `docker:devel`, and Jenkins `Docker: Devel` build from `docker/Dockerfile.dev` on non-documentation pushes to `main` and the daily schedule; Jenkins has global 3am and 4am timers, so its `main`-branch Docker stage runs at both times, while the standalone `daily.yml` workflows and Jenkins 3am stage also publish rolling platform-binary release artifacts |
 | **Workflow permissions** | Default to read-only / least privilege; grant write only to the specific release/publish job that needs it |
 | **Third-party action pinning** | External actions MUST be pinned to a full commit SHA — never float on `@main`, `@master`, or broad tags; verify runtime and maintenance status on every SHA update |
 | **Unsafe PR triggers forbidden by default** | Do NOT use `pull_request_target` for untrusted code execution, build, test, or artifact upload paths |
@@ -963,7 +963,7 @@ CI workflows reference the image directly: `container: image: casjaysdev/go:late
 - `release.yml`: `build` → `release` (needs: build); all build jobs run inside `container: image: casjaysdev/go:latest`
 - Cross-workflow ordering via branch protection; never `workflow_run`
 
-**GitLab CI**: security jobs run in the `security` stage. `image-build` and `image-scan` are the intentional dependency: `image-build` saves the Dockerfile-built image as a short-lived artifact, and `image-scan` uses `needs: [image-build]` to download and scan that exact artifact. Other security jobs run in parallel. Release stage has `rules: - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/` (a beta job matches the `-beta` forms instead); a tag of neither form runs no release job.
+**GitLab CI**: security jobs run in the `security` stage. `image-build` and `image-scan` are the intentional dependency: `image-build` saves the Dockerfile-built image as a short-lived artifact, and `image-scan` uses `needs: [image-build]` to download and scan that exact artifact. Other security jobs run in parallel. Release stage has `rules: - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/` (the beta, alpha and devel jobs match their own `-{channel}` forms instead); a tag of neither form runs no release job.
 
 **Jenkins**: `Security` stage uses `parallel {}` block. `Release` stage uses `when { tag pattern: '^[vV]?[0-9]+\\.[0-9]+\\.[0-9]+$', comparator: 'REGEXP' }`.
 
@@ -999,7 +999,7 @@ Always write messages so a developer reading only the step name + message unders
 
 ### Release Pre-flight Validation
 
-The GitHub Releases API returns HTTP 422 `"tag_name is not a valid tag"` when the tag does not exist at API call time or is malformed, so the release job owns the tag. **Publishing a version again replaces it:** when a release for the tag already exists (a tag pushed or recreated again), the job deletes that release and its assets and builds and publishes it fresh, so it is always current; stable, beta and devel releases alike, on every provider. A tag that is missing or points elsewhere is deleted and recreated on the built commit; a tag already there is left alone, so the job never starts a second run. `release.yml` and `beta.yml` may carry `workflow_dispatch` to re-run an existing tag: the run is started with that tag selected as the ref and there is no tag input.
+The GitHub Releases API returns HTTP 422 `"tag_name is not a valid tag"` when the tag does not exist at API call time or is malformed, so the release job owns the tag. **Publishing a version again replaces it:** when a release for the tag already exists (a tag pushed or recreated again), the job deletes that release and its assets and builds and publishes it fresh, so it is always current; stable, beta, alpha, devel and daily releases alike, on every provider. Only the release with the same tag is deleted, never another one (`1.0.8-devel` and `1.0.9-devel` are different releases); only `daily` replaces its single rolling release. **No release or image is published when a check fails:** every publishing workflow (release, beta, alpha, devel, daily, docker) runs test, lint, secret scan and vulnerability check in the same run and its publish jobs depend on them: GitHub, Gitea and Forgejo call `ci.yml` as a reusable workflow (job `checks`), GitLab and Jenkins order the check stages before every publishing stage. A tag that is missing or points elsewhere is deleted and recreated on the built commit; a tag already there is left alone, so the job never starts a second run. `release.yml`, `beta.yml`, `alpha.yml` and `devel.yml` may carry `workflow_dispatch` to re-run an existing tag: the run is started with that tag selected as the ref and there is no tag input.
 
 A release job writes the tag and the release, so its credential needs repository write as well as release write: `contents: write` on GitHub, a token with repository write on Gitea and Forgejo, a masked `GITLAB_TOKEN` project access token with the `api` scope on GitLab, and a credential with the same rights on Jenkins.
 
@@ -1020,7 +1020,7 @@ A release job writes the tag and the release, so its credential needs repository
     fi
     tag="${ref#refs/tags/}"
     if ! [[ "$tag" =~ ^[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-      echo "::error::Tag '$tag' is not a stable release tag (MAJOR.MINOR.PATCH, optional leading v or V; a -beta tag belongs to beta.yml)."
+      echo "::error::Tag '$tag' is not a stable release tag (MAJOR.MINOR.PATCH, optional leading v or V; a -beta tag belongs to beta.yml, an -alpha tag to alpha.yml, a -devel tag to devel.yml)."
       exit 1
     fi
     if printf '%s' "$tag" | grep -qP '[[:space:][:cntrl:]]'; then
@@ -1077,7 +1077,7 @@ A release job writes the tag and the release, so its credential needs repository
 --color {auto|on|off}        # Color output (default: auto)
 --lang CODE                  # Output language (default: auto)
 --maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,config,email,tor,--help} [optional-file-or-setting-or-action]
---update [check|yes|branch {stable|beta|devel}]
+--update [check|yes|branch {stable|beta|alpha|devel|daily}]
 ```
 
 **Short Flag Rule:** Only `-h` (help) and `-v` (version) may have short flags. All other flags use long form only.
@@ -3601,7 +3601,7 @@ Spec version: {line count or hash}
 |--------|--------|
 | **Modifying PARTS 0-32** | **Implementation patterns are fixed - NEVER modify** |
 | Plain `git commit` (any flag form) | Bypasses signing wrapper. Use `gitcommit --dir {project_dir} all` instead |
-| Plain `git push` | gitcommit already pushes. Plain `git push` bypasses the wrapper entirely. Scope: AI sessions and day-to-day repository updates. The maintainer's tag pushes and the CI workflows delete and recreate a release tag (rolling `devel`, or a version published again) with `git tag`, `git push origin refs/tags/...` and `gh release`, because a tag is not a commit and `gitcommit` has no tag operation |
+| Plain `git push` | gitcommit already pushes. Plain `git push` bypasses the wrapper entirely. Scope: AI sessions and day-to-day repository updates. The maintainer's tag pushes and the CI workflows delete and recreate a release tag (rolling `daily`, or a version published again) with `git tag`, `git push origin refs/tags/...` and `gh release`, because a tag is not a commit and `gitcommit` has no tag operation |
 | `gitcommit --dir {project_dir} all` without first writing AND re-reading `.git/COMMIT_MESS` | The script reads the message from the file and pushes immediately. Wrong file = wrong commit on the remote |
 | `gitcommit -m "..."` / `gitcommit --message "..."` | Defeats the point. The message belongs in `.git/COMMIT_MESS` so it can be verified before committing |
 | Running `gitcommit --dir {project_dir} all` mid-task with files in an inconsistent state | Every commit is pushed — half-finished work goes public. Finish the unit of work first |
@@ -6301,7 +6301,9 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 │       ├── release.yml     # Stable releases
 │       ├── licenses.yml    # License check (recommended)
 │       ├── beta.yml        # Beta releases
-│       ├── devel.yml       # Rolling devel platform-binary release artifacts only; never the :devel container image
+│       ├── alpha.yml        # Alpha releases
+│       ├── devel.yml        # Devel releases
+│       ├── daily.yml       # Rolling daily platform-binary release artifacts only; never the :devel container image
 │       ├── docker.yml      # Docker images
 │       └── docs.yml        # MkDocs build + GitHub Pages deploy (GitHub only)
 ├── .gitea/                 # Gitea Actions (if using Gitea)
@@ -6309,7 +6311,9 @@ PROJECT_ORG=$(git remote get-url origin 2>/dev/null | sed -E 's|.*/([^/]+)/[^/]+
 │       ├── release.yml     # Stable releases
 │       ├── licenses.yml    # License check (recommended)
 │       ├── beta.yml        # Beta releases
-│       ├── devel.yml       # Rolling devel platform-binary release artifacts only; never the :devel container image
+│       ├── alpha.yml        # Alpha releases
+│       ├── devel.yml        # Devel releases
+│       ├── daily.yml       # Rolling daily platform-binary release artifacts only; never the :devel container image
 │       └── docker.yml      # Docker images
 ├── CLAUDE.md               # Short loader that points to AI.md (REQUIRED, primary location)
 ├── AGENTS.md               # identical copy of the CLAUDE.md loader, for non-Claude agents
@@ -8673,7 +8677,7 @@ Only tasks an operator may turn off have `enabled`; every other task always runs
 | `backup.retention.yearly` | `0` | copies | Yearly backups kept (0-10) |
 | `backup.retention.max_size` | `"10%"` | megabytes | Most space all backups may use: a percent with `%`, or a size; `0` is unlimited |
 | `backup.encryption.password` | `""` | | Setting it encrypts backups (secret) |
-| `update.branch` | `stable` | | Release channel: `stable`, `beta` or `devel` |
+| `update.branch` | `stable` | | Release channel: `stable`, `beta`, `alpha`, `devel` or `daily` |
 | `update.auto_install` | `false` | | Install updates instead of only announcing them; needs the update check |
 | `update.defer` | `0` | duration; a bare number is days | Wait this long after a release before installing it |
 | `update.min_version.cli` | `""` | | Oldest CLI accepted; empty accepts any |
@@ -11616,7 +11620,7 @@ NO_COLOR=1 {project_name} --status | grep -E '✅|❌|⚠️|🚀'
 --lang {code}
 --maintenance {backup,restore,update,mode,setup,pgp,security,secret,token,data,compliance,scheduler,config,email,tor,--help} [optional-file-or-setting-or-action]
 # Check/perform updates
---update [check|yes|branch {stable|beta|devel}|--help]
+--update [check|yes|branch {stable|beta|alpha|devel|daily}|--help]
 # Shell integration
 --shell {completions,init,--help} [SHELL]
 ```
@@ -20553,7 +20557,7 @@ Same underlying health response as `/server/healthz`, but formatted using the st
 | `restart_reason` | Settings that changed (only with `pending_restart`) |
 | `degraded_reasons` | Present only while `status` is `degraded` for a reason no component check carries: `server_token_invalid` (a malformed operator token), `secrets_unreadable` (an unparseable `secrets.yml`); JSON carries it as an array, plain text prints it as `degraded_reasons: a, b` after `status`, and the HTML page lists each reason under the status with its human label, under the heading `health.degraded_reasons_title`; the label is the string `health.degraded_reasons.{reason}` of the locale catalog (the map `health.degraded_reasons` holds only reasons, and every reason and the heading exist in every shipped locale) |
 | `maintenance` | Present only while `status` is `maintenance`, right after the restart fields: `reason`, `message`, `since` (RFC 3339 UTC) and `self_healing` (`enabled`, `exhausted`, `attempts`, and `last_attempt` / `next_attempt`, always present and `null` before the first attempt and once the attempts are exhausted); the shape of the maintenance example in PART 5 |
-| `version` | The version `--version` reports: SemVer for a release, `YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta` for a beta, the short commit id for a devel build (a local build outside git with no `VERSION` or `release.txt` reports its UTC build time `%Y%m%d%H%M`; `devel` only for a binary built without the version flags, "Health Output Invariants") |
+| `version` | The version `--version` reports: SemVer for a release, `YYYYMMDDHHMMSS-{channel}` or `MAJOR.MINOR.PATCH-{channel}` for a beta, alpha or devel release, the short commit id for a daily or untagged build (a local build outside git with no `VERSION` or `release.txt` reports its UTC build time `%Y%m%d%H%M`; `devel` only for a binary built without the version flags, "Health Output Invariants") |
 | `go_version` | Go runtime version |
 | `build.commit` | Git commit hash (short) |
 | `build.date` | Build timestamp |
@@ -20649,7 +20653,7 @@ CREATE TABLE IF NOT EXISTS health_request_buckets (
 |-----------|------|
 | **Key order** | JSON keys follow the struct order of this specification, written by a custom marshaller. Alphabetical or map order is a bug. A golden-order test covers JSON and both text formats |
 | **Always present** | `project`, `status`, `version`, `go_version`, `build`, `uptime`, `mode`, `timestamp`, `features`, `checks` and `stats` are in every response. |
-| **`version`** | Exactly what `--version` prints as `{project_version}`: SemVer for a release, `YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta` for a beta, the short commit id for a devel build, the UTC build time `%Y%m%d%H%M` for a local build outside git, `devel` only for a binary built without the version flags. A build with a commit identity never reports the word `devel` |
+| **`version`** | Exactly what `--version` prints as `{project_version}`: SemVer for a release, `YYYYMMDDHHMMSS-{channel}` or `MAJOR.MINOR.PATCH-{channel}` for a beta, alpha or devel release, the short commit id for a daily or untagged build, the UTC build time `%Y%m%d%H%M` for a local build outside git, `devel` only for a binary built without the version flags. A build with a commit identity never reports the word `daily` |
 | **`timestamp`, `build.date`** | RFC 3339, UTC, whole seconds, `Z` suffix (`2026-11-20T17:21:53Z`); never nanoseconds |
 | **`uptime` (JSON, API text)** | Compact `{d}d {h}h {m}m`: the leading zero units are dropped and seconds appear only under one minute. `45s`, `24m`, `2h 16m`, `1d 1h 4m`. Never `0h 10m 57s` |
 | **`uptime` (frontend)** | `format.Duration()`: `2 hours 16 minutes`, `1 day 1 hour` ("Frontend Human-Readable Rules") |
@@ -20707,21 +20711,23 @@ CREATE TABLE IF NOT EXISTS health_request_buckets (
 
 - Stable: Semantic versioning `MAJOR.MINOR.PATCH` (e.g., `1.0.0`)
 - Beta: a `-beta` tag in one of two forms, `YYYYMMDDHHMMSS-beta` (e.g., `20251205143022-beta`) or `MAJOR.MINOR.PATCH-beta` (e.g., `0.0.9-beta`, which may precede the first stable release); the version is the tag with a leading `v` or `V` stripped
-- Devel: release tag is always the rolling `devel` tag (deleted and recreated nightly); VERSION is the short commit id of the built commit (`git rev-parse --short=7 HEAD`, e.g., `a1b2c3d`) — devel identity is the commit, never `release.txt` and never a timestamp
+- Alpha: an `-alpha` tag in one of two forms, `YYYYMMDDHHMMSS-alpha` (e.g., `20251205143022-alpha`) or `MAJOR.MINOR.PATCH-alpha` (e.g., `0.0.9-alpha`, which may precede the first stable release); the version is the tag with a leading `v` or `V` stripped
+- Devel: a `-devel` tag in one of two forms, `YYYYMMDDHHMMSS-devel` (e.g., `20251205143022-devel`) or `MAJOR.MINOR.PATCH-devel` (e.g., `0.0.9-devel`, which may precede the first stable release); the version is the tag with a leading `v` or `V` stripped
+- Daily: release tag is always the rolling `daily` tag (deleted and recreated nightly); VERSION is the short commit id of the built commit (`git rev-parse --short=7 HEAD`, e.g., `a1b2c3d`) — daily identity is the commit, never `release.txt` and never a timestamp
 
 ### Sources (Priority Order)
 
 **CI/CD** (workflows never read `release.txt` or the `VERSION` env var):
 
-1. Release (tag push): the tag with a leading `v` or `V` stripped (a stable release tag is `MAJOR.MINOR.PATCH` with or without that letter, so `v1.2.3`, `V1.2.3` and `1.2.3` all give `1.2.3`; a tag ending in `-beta` is a beta, never a release)
-2. Devel: `git rev-parse --short=7 HEAD` (the rolling `devel` tag carries no identity)
-3. Beta: the `-beta` tag with a leading `v` or `V` stripped (`YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta`)
+1. Release (tag push): the tag with a leading `v` or `V` stripped (a stable release tag is `MAJOR.MINOR.PATCH` with or without that letter, so `v1.2.3`, `V1.2.3` and `1.2.3` all give `1.2.3`; a tag ending in `-beta`, `-alpha` or `-devel` is that pre-release, never a stable release)
+2. Daily: `git rev-parse --short=7 HEAD` (the rolling `daily` tag carries no identity)
+3. Beta, alpha, devel: the `-beta`, `-alpha` or `-devel` tag with a leading `v` or `V` stripped (`YYYYMMDDHHMMSS-{channel}` or `MAJOR.MINOR.PATCH-{channel}`)
 
 **Local builds** (Makefile only — testing and debugging):
 
 1. `VERSION` environment variable, only when explicitly set by the user; AI agents never set it
 2. `release.txt` in project root, when present and non-empty
-3. Otherwise the devel rule: `git rev-parse --short=7 HEAD`, or outside a git checkout the UTC build time (`date -u +%Y%m%d%H%M`)
+3. Otherwise the untagged rule: `git rev-parse --short=7 HEAD`, or outside a git checkout the UTC build time (`date -u +%Y%m%d%H%M`)
 
 ### --version Output
 
@@ -30752,7 +30758,7 @@ func FetchRemoteImage(ctx context.Context, rawURL string, config FetchRemoteImag
 
     // Set safe headers
     // The server's one User-Agent, {project_name}/{version} ("Binary naming rules"), never a fixed version
-req.Header.Set("User-Agent", "{project_name}/"+version.Version)
+    req.Header.Set("User-Agent", "{project_name}/"+version.Version)
     req.Header.Set("Accept", strings.Join(config.AllowedTypes, ", "))
 
     resp, err := client.Do(req)
@@ -33151,7 +33157,7 @@ The acknowledgement template is sent only after the accepted security report is 
 |----------|-------------|
 | `{current_version}` | Running version |
 | `{new_version}` | Newest eligible version |
-| `{channel}` | Release channel (`stable`, `beta` or `devel`) |
+| `{channel}` | Release channel (`stable`, `beta`, `alpha`, `devel` or `daily`) |
 
 ### update_installed
 | Variable | Description |
@@ -36282,7 +36288,7 @@ Restoring...
 |---------|-------------|
 | `yes` (default) | Check and perform in-place update with restart |
 | `check` | Check for updates without installing (no privileges required) |
-| `branch {stable\|beta\|devel}` | Server-binary command: set this server's self-update channel and the CLI release channel it serves |
+| `branch {stable\|beta\|alpha\|devel\|daily}` | Server-binary command: set this server's self-update channel and the CLI release channel it serves |
 
 ### Exit Codes
 
@@ -36300,9 +36306,11 @@ Restoring...
 |--------|--------------|-------------|---------|
 | `stable` (default) | Release | `MAJOR.MINOR.PATCH`, optional leading `v` or `V` | `v1.0.0`, `1.0.0` |
 | `beta` | Pre-release | `*-beta` | `20251205143022-beta`, `0.0.9-beta` |
-| `devel` | Pre-release | Rolling `devel` tag (deleted and recreated nightly) | `devel` |
+| `alpha` | Pre-release | `*-alpha` | `20251205143022-alpha`, `0.0.9-alpha` |
+| `devel` | Pre-release | `*-devel` | `20251205143022-devel`, `0.0.9-devel` |
+| `daily` | Pre-release | Rolling `daily` tag (deleted and recreated nightly) | `daily` |
 
-**Channel names:** `devel` is the canonical name of the rolling channel. `daily`, `rolling`, `dev`, and `development` are accepted by the server-binary `--update branch` command and in `update.branch`, then normalized to `devel` before storage or comparison, so the stored value is always `stable`, `beta`, or `devel`. The CLI has no channel setting in `cli.yml`; it follows the channel served by its configured server. `stable` follows stable `v*` release tags (`v1.0.1`); versions are compared without the `v` prefix (`1.0.1`); `beta` follows `*-beta` tags.
+**Channel names:** `daily` is the canonical name of the rolling channel. `rolling` (normalized to `daily`) and `dev`, `development` (normalized to `devel`) are accepted by the server-binary `--update branch` command and in `update.branch`, and are normalized before storage or comparison, so the stored value is always `stable`, `beta`, `alpha`, `devel`, or `daily`. The CLI has no channel setting in `cli.yml`; it follows the channel served by its configured server. `stable` follows stable `v*` release tags (`v1.0.1`); versions are compared without the `v` prefix (`1.0.1`); `beta` follows `*-beta` tags, `alpha` `*-alpha` tags and `devel` `*-devel` tags.
 
 ### Examples
 
@@ -36317,7 +36325,7 @@ Restoring...
 
 # Switch channels
 {project_name} --update branch beta
-{project_name} --update branch devel
+{project_name} --update branch daily
 {project_name} --update branch stable
 ```
 
@@ -36325,7 +36333,7 @@ Restoring...
 
 ```yaml
 update:
-  # Release channel: stable | beta | devel (also settable via --update branch)
+  # Release channel: stable | beta | alpha | devel | daily (also settable via --update branch)
   branch: stable
 
   # Auto-install updates found by the update_check task
@@ -36338,7 +36346,7 @@ update:
   min_version:
 
     # Minimum CLI version the server accepts; uses the published CLI's version format.
-    # Empty = no minimum enforced; a devel value is an exact commit ID because hashes are unordered.
+    # Empty = no minimum enforced; a daily value is an exact commit ID because hashes are unordered.
     cli: ""
 ```
 
@@ -36352,14 +36360,16 @@ update:
 |---------|-----------|-----------|
 | `stable` (default) | Full releases only (stable tags) | Newest stable |
 | `beta` | Beta pre-releases (`*-beta`) + all stable releases | Highest stable SemVer and newest beta, then later `published_at` (stable wins ties) |
-| `devel` | Rolling `devel` release (rebuilt nightly) + beta + stable | Newest candidate by GitHub `published_at` after comparison with the running build |
+| `alpha` | Alpha pre-releases (`*-alpha`) + beta + stable | Best candidate of each channel, then later `published_at` (the more stable wins ties) |
+| `devel` | Devel pre-releases (`*-devel`) + alpha + beta + stable | Best candidate of each channel, then later `published_at` (the more stable wins ties) |
+| `daily` | Rolling `daily` release (rebuilt nightly) + devel + alpha + beta + stable | Newest candidate by GitHub `published_at` after comparison with the running build |
 
 
-**Release ordering (normative for scheduled and manual server updates):** stable tags are strict SemVer `MAJOR.MINOR.PATCH` with an optional leading `v` or `V` (the letter is never part of the version, so `v1.2.3` and `1.2.3` are the same release) and are ordered with SemVer precedence, never by string or publication order. Beta tags are `YYYYMMDDHHMMSS-beta`, ordered by their UTC timestamp, or `MAJOR.MINOR.PATCH-beta` with an optional leading `v` or `V`, ordered by SemVer precedence of the version before `-beta`; two betas of the same form compare with that form's order and a timestamp beta and a SemVer beta compare by `published_at`. For `beta`, select the highest stable SemVer candidate and the newest beta candidate, then choose the one with the later GitHub `published_at`; an exact publication-time tie selects stable. For `devel`, include the rolling `devel` release and choose the newest eligible candidate by `published_at` from that set. A candidate with the exact running stable or beta tag is current (those tags are immutable); the rolling `devel` tag is not, because it is recreated nightly: a `devel` candidate is compared by `published_at` with the running release's `published_at`, or with the embedded `BUILD_EPOCH` when no matching release metadata exists, and is newer only when later by more than 1 hour (a release is published after the build that produced it, so a build never offers itself). When candidate and running tags use the same stable or beta format, compare with that format's ordering. When formats differ, compare candidate `published_at` with the running release's exact GitHub `published_at`; if the running build has no matching release metadata (including `devel`), compare with its embedded `BUILD_EPOCH`. Offer an update only when the candidate is strictly newer; missing current-release metadata never makes a cross-format candidate automatically newer. `update.defer` filters candidates before selection for scheduled stable/beta checks only; manual checks bypass that age filter.
+**Release ordering (normative for scheduled and manual server updates):** stable tags are strict SemVer `MAJOR.MINOR.PATCH` with an optional leading `v` or `V` (the letter is never part of the version, so `v1.2.3` and `1.2.3` are the same release) and are ordered with SemVer precedence, never by string or publication order. Pre-release tags are `YYYYMMDDHHMMSS-{channel}`, ordered by their UTC timestamp, or `MAJOR.MINOR.PATCH-{channel}` with an optional leading `v` or `V`, ordered by SemVer precedence of the version before the suffix, where `{channel}` is `beta`, `alpha` or `devel`; two tags of the same channel and form compare with that form's order, and any other pair compares by `published_at`. Channels are cumulative in the order `stable`, `beta`, `alpha`, `devel`, `daily`. For `beta`, `alpha` and `devel`, take the best candidate of every channel in the set, then choose the one with the later GitHub `published_at`; an exact publication-time tie selects the more stable channel. For `daily`, the set also includes the rolling `daily` release. A candidate with the exact running stable, beta, alpha or devel tag is current unless that release was published again: it is then compared by `published_at` with the running binary's embedded `BUILD_EPOCH`, as `daily` is, and is newer only when later by more than 1 hour. The rolling `daily` tag is recreated nightly: a `daily` candidate is compared by `published_at` with the running release's `published_at`, or with the embedded `BUILD_EPOCH` when no matching release metadata exists, and is newer only when later by more than 1 hour (a release is published after the build that produced it, so a build never offers itself). When candidate and running tags use the same stable format or the same pre-release channel and form, compare with that format's ordering. When formats differ, compare candidate `published_at` with the running release's exact GitHub `published_at`; if the running build has no matching release metadata (including `daily`), compare with its embedded `BUILD_EPOCH`. Offer an update only when the candidate is strictly newer; missing current-release metadata never makes a cross-format candidate automatically newer. `update.defer` filters candidates before selection for scheduled checks on every channel but `daily`; manual checks bypass that age filter.
 
 ### Defer Semantics (`update.defer`)
 
-**Applies to the `stable` and `beta` channels only. `update.defer` is a no-op on the `devel` channel — see below.**
+**Applies to the `stable`, `beta`, `alpha` and `devel` channels only. `update.defer` is a no-op on the `daily` channel — see below.**
 
 **A release is eligible only once `now - published_at >= update.defer` (GitHub Releases `published_at`, UTC).**
 
@@ -36367,8 +36377,8 @@ update:
 |------|----------|
 | Gates the scheduled task only | `update_check` skips ineligible releases for BOTH notification and auto-install; manual `--update check` / `--update yes` always see and install the true latest — an explicit operator action overrides the defer window |
 | Eligibility is per-release | The task selects the NEWEST eligible release that is newer than the running version. A brand-new release does not reset the clock for older, already-eligible releases |
-| Devel channel ignores `update.defer` | The rolling `devel` release is deleted and recreated nightly, so its `published_at` is always fresh — an age-based gate could never pass and would permanently block the devel channel. Devel selection instead compares the release's `published_at` against the running binary's embedded `BUILD_EPOCH` (see Channel Semantics above), with no deferral window applied |
-| Example (stable/beta) | Running v1.2.2; v1.2.3 published 40 days ago, v1.2.4 published 5 days ago, `update.defer: 30d` → task notifies/installs v1.2.3; v1.2.4 becomes eligible 25 days later |
+| Daily channel ignores `update.defer` | The rolling `daily` release is deleted and recreated nightly, so its `published_at` is always fresh — an age-based gate could never pass and would permanently block the daily channel. Daily selection instead compares the release's `published_at` against the running binary's embedded `BUILD_EPOCH` (see Channel Semantics above), with no deferral window applied |
+| Example (every channel but `daily`) | Running v1.2.2; v1.2.3 published 40 days ago, v1.2.4 published 5 days ago, `update.defer: 30d` → task notifies/installs v1.2.3; v1.2.4 becomes eligible 25 days later |
 
 ### Scheduled Check (update_check Task)
 
@@ -36569,7 +36579,7 @@ func restartSelf() error {
 
 ### Shared Update Logic
 
-**This sample is non-normative for release SELECTION.** It shows the transport only (the GitHub API calls, the asset download, the checksum check). Which release counts as newer is decided by "Release ordering" (strict stable and timestamped beta formats, SemVer and timestamp ranking before publication-time selection, and a devel candidate more than one hour newer than the current release publication time or build epoch); the sample's "first API-ordered match" and "any non-prerelease tag" shortcuts never replace it, and a project implements the ordering rule where the sample selects.
+**This sample is non-normative for release SELECTION.** It shows the transport only (the GitHub API calls, the asset download, the checksum check). Which release counts as newer is decided by "Release ordering" (strict stable and pre-release formats, SemVer and timestamp ranking before publication-time selection, and a daily candidate more than one hour newer than the current release publication time or build epoch); the sample's "first API-ordered match" and "any non-prerelease tag" shortcuts never replace it, and a project implements the ordering rule where the sample selects.
 
 ```go
 // --- update.go ---
@@ -36604,7 +36614,7 @@ type Asset struct {
 
 // CheckForUpdate checks GitHub releases for updates
 // buildEpoch is the caller's own embedded BuildEpoch (see buildEpoch() near the
-// version vars in main) - needed to detect a newer nightly on the rolling "devel" tag
+// version vars in main) - needed to detect a newer nightly on the rolling "daily" tag
 func CheckForUpdate(ctx context.Context, currentVersion, branch string, buildEpoch int64) (*Release, error) {
     // Determine API endpoint based on branch
     var url string
@@ -36612,7 +36622,7 @@ func CheckForUpdate(ctx context.Context, currentVersion, branch string, buildEpo
     case "stable":
         url = "https://api.github.com/repos/{project_org}/{project_name}/releases/latest"
     default:
-        // For beta/devel, get all releases and filter
+        // For every other channel, get all releases and filter
         url = "https://api.github.com/repos/{project_org}/{project_name}/releases"
     }
 
@@ -36641,14 +36651,14 @@ func CheckForUpdate(ctx context.Context, currentVersion, branch string, buildEpo
         if err := json.NewDecoder(resp.Body).Decode(&release); err != nil {
             return nil, err
         }
-        if release.TagName == currentVersion {
+        if isRunning(release.TagName, currentVersion) && !rebuilt(release, buildEpoch) {
             // Already up to date
             return nil, nil
         }
         return &release, nil
     }
 
-    // For beta/devel, filter releases
+    // For every other channel, filter releases
     var releases []Release
     if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
         return nil, err
@@ -36656,21 +36666,23 @@ func CheckForUpdate(ctx context.Context, currentVersion, branch string, buildEpo
 
     // Releases are returned newest-first; channels are cumulative, so the
     // first match is the newest release across the channel and all
-    // more-stable channels (beta users are never stuck behind a stable release)
+    // more-stable channels (pre-release users are never stuck behind a stable release)
     for _, r := range releases {
         if !matchesBranch(r, branch) {
             continue
         }
-        if r.TagName == "devel" {
-            // Rolling tag: a newer nightly exists when the release was published after this binary was built
-            if r.PublishedAt.Unix() > buildEpoch {
+        // The rolling daily release and a release published again keep their name:
+        // offer them only when published after this build
+        if r.TagName == "daily" || isRunning(r.TagName, currentVersion) {
+            if rebuilt(r, buildEpoch) {
                 return &r, nil
             }
-            continue
+            if r.TagName == "daily" {
+                continue
+            }
+            return nil, nil
         }
-        if r.TagName != currentVersion {
-            return &r, nil
-        }
+        return &r, nil
     }
     return nil, nil
 }
@@ -36816,24 +36828,40 @@ func fetchExpectedChecksum(ctx context.Context, release *Release, assetName stri
     return "", fmt.Errorf("no checksum entry for %s", assetName)
 }
 
-// matchesBranch implements cumulative channels: each channel also accepts
-// every release from all more-stable channels
+// matchesBranch implements cumulative channels: stable, beta, alpha, devel, daily
 func matchesBranch(r Release, branch string) bool {
-    // stable releases match every channel
-    if !r.Prerelease {
-        return true
+    // An unknown branch name is level 0, the stable channel
+    levels := map[string]int{"beta": 1, "alpha": 2, "devel": 3, "daily": 4}
+    return releaseLevel(r) <= levels[branch]
+}
+
+// releaseLevel is the most stable channel that accepts a release
+func releaseLevel(r Release) int {
+    switch {
+    // The daily channel is a single rolling release: tag "daily", rebuilt nightly
+    case r.TagName == "daily":
+        return 4
+    case strings.HasSuffix(r.TagName, "-devel"):
+        return 3
+    case strings.HasSuffix(r.TagName, "-alpha"):
+        return 2
+    case strings.HasSuffix(r.TagName, "-beta"):
+        return 1
+    case !r.Prerelease:
+        return 0
     }
-    isBeta := strings.HasSuffix(r.TagName, "-beta")
-    // The devel channel is a single rolling release: tag "devel", rebuilt nightly
-    isDevel := r.TagName == "devel"
-    switch branch {
-    case "beta":
-        return isBeta
-    case "devel":
-        return isBeta || isDevel
-    default:
-        return false
-    }
+    // Any other pre-release belongs to no channel
+    return 5
+}
+
+// isRunning reports whether a release tag names the running version
+func isRunning(tag, currentVersion string) bool {
+    return tag == currentVersion || tag == "v"+currentVersion || tag == "V"+currentVersion
+}
+
+// rebuilt reports a release published after the running build; the one hour margin covers its own publication
+func rebuilt(r Release, builtAt int64) bool {
+    return r.PublishedAt.Unix() > builtAt+3600
 }
 ```
 
@@ -37127,7 +37155,7 @@ restore [file]                        - Restore from backup file (no file: the n
 update [cmd]                          - Manage updates
   check                               - Check for available updates
   yes                                 - Download and install update
-  branch <name>                       - Switch update branch (stable|beta|devel)
+  branch <name>                       - Switch update branch (stable|beta|alpha|devel|daily)
 
 mode <mode>                           - Set application mode
   production                          - Normal operation (default)
@@ -37232,7 +37260,9 @@ yes                                   - Download and install update
 branch <name>                         - Switch update branch
   stable                              - Stable releases (default)
   beta                                - Beta/preview releases
-  devel                               - Devel builds (development)
+  alpha                                - Alpha/preview releases
+  devel                                - Devel/preview releases
+  daily                               - Daily builds (development)
 
 Examples:
   {project_name} --update check
@@ -38068,10 +38098,10 @@ func (ws *windowsService) Execute(args []string, r <-chan svc.ChangeRequest, s c
 
 ### Version File: `release.txt`
 
-- Single-line version for local Makefile builds (see PART 13); optional, empty or missing means the devel rule
+- Single-line version for local Makefile builds (see PART 13); optional, empty or missing means the untagged rule
 - Semantic versioning: `MAJOR.MINOR.PATCH` (e.g., `1.2.3`)
-- `make release` builds with the version the rule resolves (`VERSION` env override, then `release.txt`, then the devel rule) and never tags or publishes; the stable and beta tags are pushed by the maintainer, and the releases and all publishing are CI/CD's job
-- Read only by the Makefile for local testing and debugging, when present and non-empty; empty or missing means the devel rule (short commit id; build time outside git); CI/CD never reads it; an explicitly set `VERSION` env var overrides it (user only, AI never sets it)
+- `make release` builds with the version the rule resolves (`VERSION` env override, then `release.txt`, then the untagged rule) and never tags or publishes; the stable and pre-release tags are pushed by the maintainer, and the releases and all publishing are CI/CD's job
+- Read only by the Makefile for local testing and debugging, when present and non-empty; empty or missing means the untagged rule (short commit id; build time outside git); CI/CD never reads it; an explicitly set `VERSION` env var overrides it (user only, AI never sets it)
 
 ### Official Site File: `site.txt` (Optional)
 
@@ -38107,7 +38137,7 @@ https://api.example.com
 **When extracting VERSION variable from tag:**
 - Git tag `v1.2.3`, `V1.2.3` or `1.2.3` → VERSION=`1.2.3` (strip a leading v or V for internal use)
 - Git tag `v0.0.9-beta` or `0.0.9-beta` → VERSION=`0.0.9-beta` (a beta: the `-beta` suffix is kept, a leading v or V is stripped)
-- Git tag `devel` (rolling) → VERSION=short commit id of the built commit, not the tag name
+- Git tag `daily` (rolling) → VERSION=short commit id of the built commit, not the tag name
 - Git tag `YYYYMMDDHHMMSS-beta` → VERSION=`YYYYMMDDHHMMSS-beta` (same string, no v to strip; the timestamp form never carries one)
 
 | Tag Input | Type | Add `v`? | Display As | Why |
@@ -38119,7 +38149,9 @@ https://api.example.com
 | `0.0.9-beta` | Number (semver+beta) | ✓ YES | `v0.0.9-beta` | Numeric version gets v; a beta, version `0.0.9-beta` |
 | `dev` | Text | ✗ NO | `dev` | Text version NO v |
 | `beta` | Text | ✗ NO | `beta` | Text version NO v |
+| `alpha` | Text | ✗ NO | `alpha` | Text version NO v |
 | `devel` | Text | ✗ NO | `devel` | Text version NO v |
+| `daily` | Text | ✗ NO | `daily` | Text version NO v |
 | `20251218060432` | Timestamp | ✗ NO | `20251218060432` | Not semver NO v |
 | `20251218060432-beta` | Timestamp+text | ✗ NO | `20251218060432-beta` | Not semver NO v |
 
@@ -38149,7 +38181,7 @@ format_version_tag() {
 
     # Step 2: If it's a semantic version (starts with digit.digit.digit), add v
     # Matches: 1.2.0, 1.2.3, 10.5.2-rc1
-    # Does NOT match: dev, beta, devel, 20251218
+    # Does NOT match: dev, beta, daily, 20251218
     if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
         # 1.2.0 → v1.2.0
         echo "v$tag"
@@ -38171,15 +38203,15 @@ format_version_tag() {
 
 **CI/CD** (workflows never read `release.txt` or the `VERSION` env var):
 
-1. Release (tag push): the tag with a leading `v` or `V` stripped (a stable release tag is `MAJOR.MINOR.PATCH` with or without that letter, so `v1.2.3`, `V1.2.3` and `1.2.3` all give `1.2.3`; a tag ending in `-beta` is a beta, never a release)
-2. Devel: `git rev-parse --short=7 HEAD` (the rolling `devel` tag carries no identity)
-3. Beta: the `-beta` tag with a leading `v` or `V` stripped (`YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta`)
+1. Release (tag push): the tag with a leading `v` or `V` stripped (a stable release tag is `MAJOR.MINOR.PATCH` with or without that letter, so `v1.2.3`, `V1.2.3` and `1.2.3` all give `1.2.3`; a tag ending in `-beta`, `-alpha` or `-devel` is that pre-release, never a stable release)
+2. Daily: `git rev-parse --short=7 HEAD` (the rolling `daily` tag carries no identity)
+3. Beta, alpha, devel: the `-beta`, `-alpha` or `-devel` tag with a leading `v` or `V` stripped (`YYYYMMDDHHMMSS-{channel}` or `MAJOR.MINOR.PATCH-{channel}`)
 
 **Local builds** (Makefile only — testing and debugging):
 
 1. `VERSION` environment variable, only when explicitly set by the user; AI agents never set it
 2. `release.txt` in project root, when present and non-empty
-3. Otherwise the devel rule: `git rev-parse --short=7 HEAD`, or outside a git checkout the UTC build time (`date -u +%Y%m%d%H%M`)
+3. Otherwise the untagged rule: `git rev-parse --short=7 HEAD`, or outside a git checkout the UTC build time (`date -u +%Y%m%d%H%M`)
 
 ## Binary Naming
 
@@ -38254,13 +38286,13 @@ ifeq ($(INTERNAL_NAME),)
 INTERNAL_NAME := $(PROJECT_NAME)
 endif
 
-# Local builds only: VERSION env (user override, AI never sets it) > non-empty release.txt > devel rule (short commit id, build time %Y%m%d%H%M outside git)
+# Local builds only: VERSION env (user override, AI never sets it) > non-empty release.txt > untagged rule (short commit id, build time %Y%m%d%H%M outside git)
 VERSION ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || date -u +%Y%m%d%H%M; fi)
 # Evaluated once, so every target of one run builds the same version
 VERSION := $(VERSION)
 
 # Build info - BUILD_EPOCH is the single captured time source
-# Unix build timestamp (seconds, UTC) - used by the updater's devel-channel check
+# Unix build timestamp (seconds, UTC) - used by the updater's daily-channel check
 BUILD_EPOCH := $(shell date -u +%s)
 # Derived from BUILD_EPOCH - ISO 8601 UTC, e.g. "2025-12-04T13:05:13Z"
 # Used only for Docker OCI labels (org.opencontainers.image.created); not an ldflag
@@ -38414,7 +38446,7 @@ release:
 			fi; \
 		done'
 
-	# version.txt stays unprefixed (numeric SemVer or the devel commit id)
+	# version.txt stays unprefixed (numeric SemVer or the daily commit id)
 	@echo "$(VERSION)" > $(RELDIR)/version.txt
 
 	# Source archive (exclude VCS and build artifacts)
@@ -38530,7 +38562,7 @@ Every binary MUST have these values embedded at build time:
 | `Version` | `1.2.3` | Semantic version from release.txt |
 | `CommitID` | `a1b2c3d` | Git short commit hash |
 | `BuildDate` | `2025-12-04T13:05:13Z` | Derived from `BuildEpoch` at process start (RFC 3339 UTC) — NOT an ldflag itself; `N/A` if `BuildEpoch` is unset |
-| `BuildEpoch` | `1765112713` | Unix build timestamp (seconds, UTC), the single captured build time — used by the updater's devel-channel check and to derive `BuildDate` |
+| `BuildEpoch` | `1765112713` | Unix build timestamp (seconds, UTC), the single captured build time — used by the updater's daily-channel check and to derive `BuildDate` |
 | `OfficialSite` | user-supplied public-site metadata, or empty | Public-site metadata, and the CLI and agent default server when it is a website URL ("OfficialSite usage") |
 
 **Go code requirement** (in `src/version.go`, package `main`: never in `main.go`, which holds only `main()`; the package name stays `main`, so every `-X main.*` flag stays valid; the `app` package never imports `main`: it receives the metadata through the configuration value that `main()` fills from these variables, PART 28):
@@ -38549,8 +38581,8 @@ var (
 )
 
 // buildEpoch parses the embedded BuildEpoch ldflag; 0 when unset or invalid.
-// Pass the result to updater.CheckForUpdate so the devel channel's rolling
-// "devel" tag can be compared against this binary's own build time.
+// Pass the result to updater.CheckForUpdate so the daily channel's rolling
+// "daily" tag can be compared against this binary's own build time.
 // Requires "strconv" in this file's import block.
 func buildEpoch() int64 {
     n, err := strconv.ParseInt(BuildEpoch, 10, 64)
@@ -38798,7 +38830,9 @@ The **only** times binaries are copied are the CI/CD release process, the `make 
 |--------------|---------------------|
 | Stable | `1.2.3` (the tag with a leading `v` or `V` stripped) |
 | Beta | `20251205143022-beta` (timestamp-beta) or `0.0.9-beta` (SemVer-beta, a leading `v` or `V` stripped) |
-| Devel | `a1b2c3d` (short commit id of the built commit) |
+| Alpha | `20251205143022-alpha` (timestamp-alpha) or `0.0.9-alpha` (SemVer-alpha, a leading `v` or `V` stripped) |
+| Devel | `20251205143022-devel` (timestamp-devel) or `0.0.9-devel` (SemVer-devel, a leading `v` or `V` stripped) |
+| Daily | `a1b2c3d` (short commit id of the built commit) |
 
 ## Release Types
 
@@ -38806,7 +38840,7 @@ The **only** times binaries are copied are the CI/CD release process, the `make 
 
 | Property | Value |
 |----------|-------|
-| Trigger | Git tag push of `MAJOR.MINOR.PATCH`, with or without a leading `v` or `V` (a tag ending in `-beta` is a beta, never a stable release) |
+| Trigger | Git tag push of `MAJOR.MINOR.PATCH`, with or without a leading `v` or `V` (a tag ending in `-beta`, `-alpha` or `-devel` is that pre-release, never a stable release) |
 | Version format | Semantic (`X.Y.Z`) - NUMBERS only |
 | Git tag | `v1.2.3`, `V1.2.3` or `1.2.3` (the letter is optional and is never part of the version) |
 | Release name | The tag as pushed (`v1.2.3`, `V1.2.3` or `1.2.3`) |
@@ -38832,26 +38866,56 @@ The **only** times binaries are copied are the CI/CD release process, the `make 
 - Beta tag `v0.0.9-beta` → Release `v0.0.9-beta`, version.txt `0.0.9-beta`
 - The timestamp form never has a `v` (it is not a semantic version)
 
-### Devel Build
+### Alpha Release
 
 | Property | Value |
 |----------|-------|
-| Trigger | Daily schedule (3am UTC) + non-documentation push to main |
-| Version format | Short commit id (`git rev-parse --short=7 HEAD`) of the built commit - NO `v` prefix |
-| Tag name | `devel` (single rolling tag — never a timestamp) |
-| Release name | `Devel Build {version}` |
-| version.txt | Short commit id (e.g., `a1b2c3d`) |
-| GitHub release | Yes, **deleted and recreated nightly** (rolling `devel` tag) |
-| Max releases | **1** (always overwrites previous devel) |
+| Trigger | Push of an `-alpha` tag, `YYYYMMDDHHMMSS-alpha` or `MAJOR.MINOR.PATCH-alpha` with an optional leading `v` or `V` on the SemVer form (created by the maintainer with `git tag` and `git push origin refs/tags/{tag}`); there is no alpha branch |
+| Version format | `{YYYYMMDDHHMMSS}-alpha` (TEXT, no `v`) or `{MAJOR.MINOR.PATCH}-alpha` (the tag without a leading `v` or `V`) |
+| Release name | The tag as pushed (e.g., `20251205143022-alpha`, `0.0.9-alpha`, `v0.0.9-alpha`) |
+| version.txt | The version (`{YYYYMMDDHHMMSS}-alpha` or `{MAJOR.MINOR.PATCH}-alpha`) |
+| GitHub release | Yes, marked as pre-release |
 
 **Example:**
-- Devel build → Tag `devel`, Release name `Devel Build a1b2c3d`, version.txt `a1b2c3d`
-- NO `v` prefix (not a semantic version)
-- Devel identity is the commit being built, not `release.txt` and not a timestamp — this differs from beta, which still uses a UTC timestamp version
+- Alpha build → Release `20251205143022-alpha`, version.txt `20251205143022-alpha`
+- Alpha tag `v0.0.9-alpha` → Release `v0.0.9-alpha`, version.txt `0.0.9-alpha`
+- The timestamp form never has a `v` (it is not a semantic version)
 
-**Devel Build Rules:**
-- Only ONE devel release exists at any time
-- Each devel build **deletes and replaces** the previous `devel` release
+### Devel Release
+
+| Property | Value |
+|----------|-------|
+| Trigger | Push of a `-devel` tag, `YYYYMMDDHHMMSS-devel` or `MAJOR.MINOR.PATCH-devel` with an optional leading `v` or `V` on the SemVer form (created by the maintainer with `git tag` and `git push origin refs/tags/{tag}`); there is no devel branch |
+| Version format | `{YYYYMMDDHHMMSS}-devel` (TEXT, no `v`) or `{MAJOR.MINOR.PATCH}-devel` (the tag without a leading `v` or `V`) |
+| Release name | The tag as pushed (e.g., `20251205143022-devel`, `0.0.9-devel`, `v0.0.9-devel`) |
+| version.txt | The version (`{YYYYMMDDHHMMSS}-devel` or `{MAJOR.MINOR.PATCH}-devel`) |
+| GitHub release | Yes, marked as pre-release |
+
+**Example:**
+- Devel build → Release `20251205143022-devel`, version.txt `20251205143022-devel`
+- Devel tag `v0.0.9-devel` → Release `v0.0.9-devel`, version.txt `0.0.9-devel`
+- The timestamp form never has a `v` (it is not a semantic version)
+
+### Daily Build
+
+| Property | Value |
+|----------|-------|
+| Trigger | Daily schedule (3am UTC) + eligible code-changing push to main (documentation-only pushes filtered) |
+| Version format | Short commit id (`git rev-parse --short=7 HEAD`) of the built commit - NO `v` prefix |
+| Tag name | `daily` (single rolling tag — never a timestamp) |
+| Release name | `Daily Build {version}` |
+| version.txt | Short commit id (e.g., `a1b2c3d`) |
+| GitHub release | Yes, **deleted and recreated nightly** (rolling `daily` tag) |
+| Max releases | **1** (always overwrites previous daily) |
+
+**Example:**
+- Daily build → Tag `daily`, Release name `Daily Build a1b2c3d`, version.txt `a1b2c3d`
+- NO `v` prefix (not a semantic version)
+- Daily identity is the commit being built, not `release.txt` and not a timestamp — this differs from beta, alpha and devel, which take the version from their tag
+
+**Daily Build Rules:**
+- Only ONE daily release exists at any time
+- Each daily build **deletes and replaces** the previous `daily` release
 - Prevents accumulation of thousands of releases
 
 ## Version Tag Summary (Quick Reference)
@@ -38860,7 +38924,9 @@ The **only** times binaries are copied are the CI/CD release process, the `make 
 |--------------|---------|-----------------|--------------|-------------|
 | **Stable** | `v1.2.3`, `V1.2.3` or `1.2.3` | Optional | The tag as pushed | `1.2.3` |
 | **Beta** | `20251205143022-beta` or `0.0.9-beta` (tag push) | ✗ NO for the timestamp form, optional for the SemVer form | The tag as pushed | `20251205143022-beta` or `0.0.9-beta` |
-| **Devel** | (branch push) | ✗ NO (commit id) | `devel` | `a1b2c3d` |
+| **Alpha** | `20251205143022-alpha` or `0.0.9-alpha` (tag push) | ✗ NO for the timestamp form, optional for the SemVer form | The tag as pushed | `20251205143022-alpha` or `0.0.9-alpha` |
+| **Devel** | `20251205143022-devel` or `0.0.9-devel` (tag push) | ✗ NO for the timestamp form, optional for the SemVer form | The tag as pushed | `20251205143022-devel` or `0.0.9-devel` |
+| **Daily** | (branch push) | ✗ NO (commit id) | `daily` | `a1b2c3d` |
 | **Dev** | `dev` | ✗ NO (text) | `dev` | `dev` |
 
 **NEVER:**
@@ -38881,7 +38947,9 @@ The **only** times binaries are copied are the CI/CD release process, the `make 
 |------|--------|-----------------|--------------|
 | Stable | CI/CD (tag `{version}`, with or without a leading `v` or `V`) | `1.2.3` | Unlimited |
 | Beta | CI/CD only | `20251205143022-beta`, `0.0.9-beta` | Unlimited |
-| Devel | CI/CD only | `a1b2c3d` (short commit id) | **1** (rolling) |
+| Alpha | CI/CD only | `20251205143022-alpha`, `0.0.9-alpha` | Unlimited |
+| Devel | CI/CD only | `20251205143022-devel`, `0.0.9-devel` | Unlimited |
+| Daily | CI/CD only | `a1b2c3d` (short commit id) | **1** (rolling) |
 
 **Note:** `make release` only builds the production artifacts locally and never publishes. Every published release uses CI/CD: GitHub Actions, Gitea Actions, Forgejo Actions, GitLab CI or Jenkins, depending on the git provider (every provider has the same release equivalence, see the CI/CD Equivalence table).
 
@@ -39896,9 +39964,9 @@ rm -rf "$TEMP_DIR"
 **CI/CD workflows MUST:**
 - Use explicit `go build` commands with all flags visible
 - Never bind or refer to runner-host cache paths in CI. Use the same canonical cache paths inside each job container; provider-native persistence between jobs or runs is optional. When configured, restore and save only those canonical paths (GitLab configures none: its cache paths must be workspace-relative, and the checkout never holds caches). Builds must succeed with a cold cache.
-- Set VERSION, COMMIT_ID, BUILD_EPOCH explicitly in every workflow that builds an artifact or an image (release, beta, devel, docker); the `ci.yml` compile gate builds nothing that ships and needs none of them (BUILD_DATE is derived from BUILD_EPOCH for Docker OCI labels only — it is not an ldflag). An image-scan build ships nothing: it needs none of them and builds with `--pull --no-cache`, so it scans current packages.
+- Set VERSION, COMMIT_ID, BUILD_EPOCH explicitly in every workflow that builds an artifact or an image (release, beta, alpha, devel, daily, docker); the `ci.yml` compile gate builds nothing that ships and needs none of them (BUILD_DATE is derived from BUILD_EPOCH for Docker OCI labels only — it is not an ldflag). An image-scan build ships nothing: it needs none of them and builds with `--pull --no-cache`, so it scans current packages.
 - Read `OFFICIAL_SITE` the same way in every provider: the first line of `site.txt` wins, otherwise the provider's secret or variable, otherwise empty. A non-empty value must be a one-line `http://` or `https://` URL made only of URL characters, checked BEFORE it reaches an env file, a `--build-arg` or the linker flags, and a failed check stops the job; the GitHub, Gitea, Forgejo, GitLab and Jenkins examples all carry these same checks
-- Build all platforms in matrix: the Release, Beta and Devel workflows build every target; the CI workflow's `build` job is a compile gate for the container's own platform
+- Build all platforms in matrix: the Release, Beta, Alpha, Devel and Daily workflows build every target; the CI workflow's `build` job is a compile gate for the container's own platform
 - Auto-cancel older in-progress runs for the same ref on push workflows targeting `main`
 
 **CI/CD workflows MUST NOT:**
@@ -39927,22 +39995,24 @@ rm -rf "$TEMP_DIR"
 
 | File | Trigger | Purpose |
 |------|---------|---------|
-| `ci.yml` | Code push, PR to default branch; markdown-only/documentation-only branch events are filtered; security jobs also run on weekly cron | Build + test + lint + coverage + secret scanning + image scanning + workflow-policy |
+| `ci.yml` | Code push, PR to default branch; markdown-only/documentation-only branch events are filtered; security jobs also run on weekly cron; called by every publishing workflow as its gate | Build + test + lint + coverage + secret scanning + image scanning + workflow-policy |
 | `release.yml` | Tag push (a stable tag, with or without a leading `v` or `V`) | Production releases |
 | `beta.yml` | Push of a `*-beta` tag | Beta releases |
-| `devel.yml` | Daily at 3am UTC + non-documentation push to main | Rolling devel platform-binary release artifacts only; never a container image |
-| `docker.yml` | Non-documentation push to `main`, version tags, `*-beta` tags and the daily schedule | Docker images; the `:devel` image is built only by its `build-devel` job |
+| `alpha.yml` | Push of an `*-alpha` tag | Alpha releases |
+| `devel.yml` | Push of a `*-devel` tag | Devel releases |
+| `daily.yml` | Daily at 3am UTC + non-documentation push to main | Rolling daily platform-binary release artifacts only; never a container image |
+| `docker.yml` | Non-documentation push to `main`, version tags (stable, `*-beta`, `*-alpha`, `*-devel`) and the daily schedule | Docker images; the `:devel` image is built only by its `build-devel` job |
 | `docs.yml` | Push to `main` that changes `docs/**`, `mkdocs.yml` or the workflow itself, and `workflow_dispatch` (GitHub only) | MkDocs build; GitHub Pages deploy while the repository variable `DOCS_PAGES` is `true` (PART 30) |
 | `licenses.yml` | Code-changing push and pull request (documentation-only filtered), `workflow_dispatch` | Dependency license check (recommended, not required) |
-> **Note:** `ci.yml` and `release.yml` are required on every project. Go projects have no `build-toolchain.yml` by default — `casjaysdev/go:latest` is maintained externally and needs no per-project rebuild workflow; the workflow exists only beside a justified `docker/Dockerfile.build`. `beta.yml`, `devel.yml` and `docker.yml` are required on every project as well (all five providers ship the same set, PART 27): the table above is the one place that states each trigger: `beta.yml` runs only on the push of a `*-beta` tag, `devel.yml` only on the daily schedule and non-documentation pushes to `main` for rolling platform-binary release artifacts (not the `:devel` container image), and every workflow may also carry `workflow_dispatch` for a manual run, which changes none of its other triggers.
+> **Note:** `ci.yml` and `release.yml` are required on every project. Go projects have no `build-toolchain.yml` by default — `casjaysdev/go:latest` is maintained externally and needs no per-project rebuild workflow; the workflow exists only beside a justified `docker/Dockerfile.build`. `beta.yml`, `alpha.yml`, `devel.yml`, `daily.yml` and `docker.yml` are required on every project as well (all five providers ship the same set, PART 27): the table above is the one place that states each trigger: `beta.yml` runs only on the push of a `*-beta` tag, `alpha.yml` only of a `*-alpha` tag, `devel.yml` only of a `*-devel` tag, `daily.yml` only on the daily schedule and non-documentation pushes to `main` for rolling platform-binary release artifacts (not the `:devel` container image), and every workflow may also carry `workflow_dispatch` for a manual run, which changes none of its other triggers.
 
-**Branch push auto-cancel policy:** Any workflow triggered by pushes to `main` MUST use workflow concurrency to cancel older in-progress runs for the same ref. This applies to branch-based CI (for example `devel.yml`, `docker.yml`, and any project-specific branch-push workflow; `release.yml` and `beta.yml` run on tags and follow the tag policy below, not this one).
+**Branch push auto-cancel policy:** Any workflow triggered by pushes to `main` MUST use workflow concurrency to cancel older in-progress runs for the same ref. This applies to branch-based CI (for example `daily.yml`, `docker.yml`, and any project-specific branch-push workflow; `release.yml`, `beta.yml`, `alpha.yml` and `devel.yml` run on tags and follow the tag policy below, not this one).
 
-**Tag release auto-cancel policy:** Tag-only release workflows like `release.yml` and `beta.yml` MUST also use workflow concurrency, but only per exact tag ref. A newer run for `refs/tags/v1.2.3` should cancel the older `refs/tags/v1.2.3` run. A run for `v1.2.4` must NOT cancel `v1.2.3`.
+**Tag release auto-cancel policy:** Tag-only release workflows like `release.yml`, `beta.yml`, `alpha.yml` and `devel.yml` MUST also use workflow concurrency, but only per exact tag ref. A newer run for `refs/tags/v1.2.3` should cancel the older `refs/tags/v1.2.3` run. A run for `v1.2.4` must NOT cancel `v1.2.3`.
 
-**Pull requests and merges:** a pull request (from a fork or a bot branch, the only kind there is) with code or non-documentation changes runs `ci.yml` only (build, test, lint, coverage, secret scan, workflow policy); markdown-only/documentation-only PRs are filtered and start no workflow — it never publishes an image or a release, and a fork PR receives no secrets. Merging into `main` is simply a push to that branch, so the merge triggers `ci.yml`, `devel.yml` (the rolling platform-binary release) and `docker.yml` (the `{commit_id}` image and the `:devel` container image; `docker.yml` is the only workflow that builds or publishes that image). A beta is a pushed `-beta` tag (`YYYYMMDDHHMMSS-beta` or `MAJOR.MINOR.PATCH-beta`, created by the maintainer), a stable release is a pushed `MAJOR.MINOR.PATCH` tag with or without a leading `v` or `V`, and neither is ever a merge. A PR and its target branch have different refs, so their concurrency groups never cancel each other.
+**Pull requests and merges:** a pull request (from a fork or a bot branch, the only kind there is) with code or non-documentation changes runs `ci.yml` only (build, test, lint, coverage, secret scan, workflow policy); markdown-only/documentation-only PRs are filtered and start no workflow — it never publishes an image or a release, and a fork PR receives no secrets. Merging into `main` is simply a push to that branch, so the merge triggers `ci.yml`, `daily.yml` (the rolling platform-binary release) and `docker.yml` (the `{commit_id}` image and the `:devel` container image; `docker.yml` is the only workflow that builds or publishes that image). A beta, alpha or devel release is a pushed `-beta`, `-alpha` or `-devel` tag (`YYYYMMDDHHMMSS-{channel}` or `MAJOR.MINOR.PATCH-{channel}`, created by the maintainer), a stable release is a pushed `MAJOR.MINOR.PATCH` tag with or without a leading `v` or `V`, and neither is ever a merge. A PR and its target branch have different refs, so their concurrency groups never cancel each other.
 
-**Markdown-only changes start no branch workflow.** The branch triggers of `ci.yml`, `devel.yml` and `docker.yml` carry `paths-ignore` for `**.md`, `docs/**` and `.claude/**`; therefore markdown-only/documentation-only pushes and pull requests skip the entire workflow, including build, test, workflow-policy and secret-scan jobs. Tag pushes, `workflow_dispatch` and scheduled runs are not filtered, so the weekly full-history secret scan remains the backstop; a commit that also changes code still runs CI. GitLab CI and Jenkins have no negated path filter, so on a project hosted there markdown-only commit messages end with `[skip ci]` (GitLab honors it natively, Jenkins through the SCM Skip plugin). A project hosted on GitHub, Gitea or Forgejo does NOT add `[skip ci]`: its `paths-ignore` already skips the code workflows, and on GitHub the marker would also suppress `docs.yml`, so a commit that changes `docs/**` or `mkdocs.yml` would never run the docs build gate. A project that syncs its spec from a template therefore adds no CI load. This only skips provider workflows; local test and lint gates remain mandatory for every task and commit, regardless of the files changed.
+**Markdown-only changes start no branch workflow.** The branch triggers of `ci.yml`, `daily.yml` and `docker.yml` carry `paths-ignore` for `**.md`, `docs/**` and `.claude/**`; therefore markdown-only/documentation-only pushes and pull requests skip the entire workflow, including build, test, workflow-policy and secret-scan jobs. Tag pushes, `workflow_dispatch` and scheduled runs are not filtered, so the weekly full-history secret scan remains the backstop; a commit that also changes code still runs CI. GitLab CI and Jenkins have no negated path filter, so on a project hosted there markdown-only commit messages end with `[skip ci]` (GitLab honors it natively, Jenkins through the SCM Skip plugin). A project hosted on GitHub, Gitea or Forgejo does NOT add `[skip ci]`: its `paths-ignore` already skips the code workflows, and on GitHub the marker would also suppress `docs.yml`, so a commit that changes `docs/**` or `mkdocs.yml` would never run the docs build gate. A project that syncs its spec from a template therefore adds no CI load. This only skips provider workflows; local test and lint gates remain mandatory for every task and commit, regardless of the files changed.
 
 **Required-check policy for filtered documentation changes:** never configure a workflow or job that is skipped by a path filter as a required check. Its missing status can leave a PR pending, including a fork PR. If branch protection requires a status for every PR, provide a separate lightweight check that runs without path filters and reports success for documentation-only changes; make that stable status the required check, and keep expensive build/test/security jobs conditional on code changes. Do not grant fork PR secrets to the lightweight check.
 
@@ -39952,7 +40022,7 @@ All workflows MUST set these environment variables:
 
 ```yaml
 # Set in "Set build info" step, NOT as static env:
-#   VERSION per channel: release = "${GITHUB_REF_NAME#[vV]}", devel = "$(git rev-parse --short=7 HEAD)", beta = "${GITHUB_REF_NAME#[vV]}" (the -beta tag without a leading v or V is the version) (never release.txt)
+#   VERSION per channel: release = "${GITHUB_REF_NAME#[vV]}", daily = "$(git rev-parse --short=7 HEAD)", beta, alpha and devel = "${GITHUB_REF_NAME#[vV]}" (the pre-release tag without a leading v or V is the version) (never release.txt)
 #   echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $GITHUB_ENV
 #   BUILD_EPOCH=$(date -u +%s)
 #   echo "BUILD_EPOCH=${BUILD_EPOCH}" >> $GITHUB_ENV
@@ -39976,6 +40046,12 @@ Runs on push and pull requests; security jobs (`secret-scan`, `workflow-policy`,
 name: CI
 
 on:
+  # The publishing workflows call this file so that nothing is released or published when a check fails
+  workflow_call:
+    inputs:
+      gate:
+        type: boolean
+        default: true
   push:
     branches: [main]
     # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
@@ -39999,12 +40075,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
-    if: github.event_name != 'schedule'
+    if: inputs.gate || github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     container:
@@ -40066,7 +40142,7 @@ jobs:
           fi
 
   test:
-    if: github.event_name != 'schedule'
+    if: inputs.gate || github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -40096,7 +40172,7 @@ jobs:
           fi
 
   build:
-    if: github.event_name != 'schedule'
+    if: inputs.gate || github.event_name != 'schedule'
     needs: [lint, test]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -40174,6 +40250,8 @@ on:
       - '[vV][0-9]*'
       - '[0-9]*'
       - '!*-beta'
+      - '!*-alpha'
+      - '!*-devel'
   workflow_dispatch: {}
 
 concurrency:
@@ -40188,7 +40266,14 @@ env:
   INTERNAL_NAME: {internal_name}
 
 jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      gate: true
+
   build:
+    needs: [checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -40271,7 +40356,7 @@ jobs:
 
 
   release:
-    needs: build
+    needs: [checks, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -40297,7 +40382,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           # VERSION for version.txt (strip v if present)
           echo "VERSION=${TAG#[vV]}" >> "$GITHUB_ENV"
-          # RELEASE_TAG: a stable tag already starts with v (the trigger is v*); a beta tag is kept as written
+          # RELEASE_TAG: a stable tag already starts with v (the trigger is v*); a pre-release tag is kept as written
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Create version.txt
@@ -40330,7 +40415,7 @@ jobs:
         run: |
           # GitHub generates the change set; this adds the explicit breaking-changes section in front of it (BREAKING CHANGE in a commit message, otherwise "None")
           git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
-          PREV="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' "${{ env.RELEASE_TAG }}^" 2>/dev/null || true)"
+          PREV="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' --exclude '*-alpha' --exclude '*-devel' "${{ env.RELEASE_TAG }}^" 2>/dev/null || true)"
           RANGE="${PREV:+$PREV..}${{ env.RELEASE_TAG }}"
           BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
           { echo "## Breaking changes"; echo "${BREAKING:-None.}"; echo; } > release-notes.md
@@ -40361,7 +40446,7 @@ name: Beta Release
 
 on:
   push:
-    # A beta is published by pushing a -beta tag, YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta (created by the maintainer); there is no beta branch
+    # A beta release is published by pushing a -beta tag, YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta (created by the maintainer); there is no beta branch
     tags:
       - '*-beta'
   workflow_dispatch:
@@ -40378,6 +40463,12 @@ env:
   INTERNAL_NAME: {internal_name}
 
 jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      gate: true
+
   # Compute VERSION once — matrix legs must never each compute their own timestamp
   version:
     runs-on: ubuntu-26.04
@@ -40397,7 +40488,7 @@ jobs:
           echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [version]
+    needs: [checks, version]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -40480,7 +40571,7 @@ jobs:
 
 
   release:
-    needs: [version, build]
+    needs: [checks, version, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -40557,32 +40648,23 @@ jobs:
           generate_release_notes: true
 ```
 
-## Devel Workflow (GitHub Actions)
+## Alpha Workflow (GitHub Actions)
 
-**File:** `.github/workflows/devel.yml`
-
-This workflow publishes the rolling platform-binary release artifacts from the current commit. It does not build or publish the `:devel` container image; that image is built only by `docker.yml`'s `build-devel` job.
+**File:** `.github/workflows/alpha.yml`
 
 ```yaml
-name: Devel Build
+name: Alpha Release
 
 on:
-  schedule:
-    # 3am UTC daily
-    - cron: '0 3 * * *'
   push:
-    branches:
-      - main
-    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.claude/**'
+    # An alpha release is published by pushing an -alpha tag, YYYYMMDDHHMMSS-alpha or MAJOR.MINOR.PATCH-alpha (created by the maintainer); there is no alpha branch
+    tags:
+      - '*-alpha'
   workflow_dispatch:
 
 concurrency:
-  group: devel-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+  group: alpha-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -40592,22 +40674,32 @@ env:
   INTERNAL_NAME: {internal_name}
 
 jobs:
-  # Compute VERSION once — matrix legs must never each compute their own value.
-  # Devel identity is the commit being built, not release.txt or a timestamp.
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      gate: true
+
+  # Compute VERSION once — matrix legs must never each compute their own timestamp
   version:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     outputs:
       version: ${{ steps.set.outputs.version }}
+      tag: ${{ steps.set.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Compute version
         id: set
         run: |
-          echo "version=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          # The pushed -alpha tag carries the version; a manual run selects that existing tag as its ref and never computes a new stamp
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then echo "::error::alpha.yml runs for an existing *-alpha tag only (a manual run selects that tag as the ref)" >&2; exit 1; fi; if ! [[ "${GITHUB_REF_NAME}" =~ ^([0-9]{14}|[vV]?[0-9]+\.[0-9]+\.[0-9]+)-alpha$ ]]; then echo "::error::an alpha tag is YYYYMMDDHHMMSS-alpha, or MAJOR.MINOR.PATCH-alpha with an optional leading v or V" >&2; exit 1; fi
+          BASE="${GITHUB_REF_NAME%-alpha}"
+          echo "version=${BASE#[vV]}-alpha" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [version]
+    needs: [checks, version]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -40690,7 +40782,7 @@ jobs:
 
 
   release:
-    needs: [version, build]
+    needs: [checks, version, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -40740,21 +40832,448 @@ jobs:
         with:
           subject-path: binaries/${{ env.PROJECT_NAME }}-*
 
-      - name: Delete previous devel release
+      - name: Generate breaking-changes callout
         run: |
-          gh release delete devel --yes 2>/dev/null || true
-          git push origin :refs/tags/devel 2>/dev/null || true
+          # GitHub generates the change set; this adds the explicit breaking-changes section in front of it (BREAKING CHANGE in a commit message, otherwise "None")
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '*-alpha' "${{ needs.version.outputs.tag }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ needs.version.outputs.tag }}"
+          BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+          { echo "## Breaking changes"; echo "${BREAKING:-None.}"; echo; } > release-notes.md
+
+      - name: Replace an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+
+      - name: Create Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ env.VERSION }}
+          files: binaries/*
+          prerelease: true
+          body_path: release-notes.md
+          generate_release_notes: true
+```
+
+## Devel Workflow (GitHub Actions)
+
+**File:** `.github/workflows/devel.yml`
+
+```yaml
+name: Devel Release
+
+on:
+  push:
+    # A devel release is published by pushing a -devel tag, YYYYMMDDHHMMSS-devel or MAJOR.MINOR.PATCH-devel (created by the maintainer); there is no devel branch
+    tags:
+      - '*-devel'
+  workflow_dispatch:
+
+concurrency:
+  group: devel-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      gate: true
+
+  # Compute VERSION once — matrix legs must never each compute their own timestamp
+  version:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.set.outputs.version }}
+      tag: ${{ steps.set.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: set
+        run: |
+          # The pushed -devel tag carries the version; a manual run selects that existing tag as its ref and never computes a new stamp
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then echo "::error::devel.yml runs for an existing *-devel tag only (a manual run selects that tag as the ref)" >&2; exit 1; fi; if ! [[ "${GITHUB_REF_NAME}" =~ ^([0-9]{14}|[vV]?[0-9]+\.[0-9]+\.[0-9]+)-devel$ ]]; then echo "::error::a devel tag is YYYYMMDDHHMMSS-devel, or MAJOR.MINOR.PATCH-devel with an optional leading v or V" >&2; exit 1; fi
+          BASE="${GITHUB_REF_NAME%-devel}"
+          echo "version=${BASE#[vV]}-devel" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [checks, version]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: windows
+            goarch: arm64
+            ext: .exe
+          - goos: freebsd
+            goarch: amd64
+          - goos: freebsd
+            goarch: arm64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(date -u -d @"${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_ENV"
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for -ldflags and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Build server
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+
+  release:
+    needs: [checks, version, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    permissions:
+      contents: write
+      # GitHub artifact attestations (SBOM, provenance)
+      id-token: write
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      # SBOM tooling lives in the job container image (the release job's `container:`) — never install it on the runner
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          GOFLAGS=-buildvcs=false cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
+
+      - name: Generate checksums
+        run: |
+          cd "$GITHUB_WORKSPACE/binaries"
+          set -- *
+          sha256sum -- "$@" > sha256.txt
+          sha512sum -- "$@" > sha512.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: binaries/${{ env.PROJECT_NAME }}-*
+
+      - name: Generate breaking-changes callout
+        run: |
+          # GitHub generates the change set; this adds the explicit breaking-changes section in front of it (BREAKING CHANGE in a commit message, otherwise "None")
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '*-devel' "${{ needs.version.outputs.tag }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ needs.version.outputs.tag }}"
+          BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+          { echo "## Breaking changes"; echo "${BREAKING:-None.}"; echo; } > release-notes.md
+
+      - name: Replace an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes; fi
+
+      - name: Create Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ env.VERSION }}
+          files: binaries/*
+          prerelease: true
+          body_path: release-notes.md
+          generate_release_notes: true
+```
+
+## Daily Workflow (GitHub Actions)
+
+**File:** `.github/workflows/daily.yml`
+
+This workflow publishes the rolling platform-binary release artifacts from the current commit. It does not build or publish the `:devel` container image; that image is built only by `docker.yml`'s `build-devel` job.
+
+```yaml
+name: Daily Build
+
+on:
+  schedule:
+    # 3am UTC daily
+    - cron: '0 3 * * *'
+  push:
+    branches:
+      - main
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  workflow_dispatch:
+
+concurrency:
+  group: daily-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      gate: true
+
+  # Compute VERSION once — matrix legs must never each compute their own value.
+  # Daily identity is the commit being built, not release.txt or a timestamp.
+  version:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.set.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: set
+        run: |
+          echo "version=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [checks, version]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: windows
+            goarch: arm64
+            ext: .exe
+          - goos: freebsd
+            goarch: amd64
+          - goos: freebsd
+            goarch: arm64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(date -u -d @"${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_ENV"
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for -ldflags and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Build server
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+
+  release:
+    needs: [checks, version, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    permissions:
+      contents: write
+      # GitHub artifact attestations (SBOM, provenance)
+      id-token: write
+      attestations: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      # SBOM tooling lives in the job container image (the release job's `container:`) — never install it on the runner
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          GOFLAGS=-buildvcs=false cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
+
+      - name: Generate checksums
+        run: |
+          cd "$GITHUB_WORKSPACE/binaries"
+          set -- *
+          sha256sum -- "$@" > sha256.txt
+          sha512sum -- "$@" > sha512.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: binaries/${{ env.PROJECT_NAME }}-*
+
+      - name: Delete previous daily release
+        run: |
+          gh release delete daily --yes 2>/dev/null || true
+          git push origin :refs/tags/daily 2>/dev/null || true
         env:
           GH_TOKEN: ${{ github.token }}
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
         with:
-          tag_name: devel
-          name: "Devel Build ${{ env.VERSION }}"
+          tag_name: daily
+          name: "Daily Build ${{ env.VERSION }}"
           files: binaries/*
           prerelease: true
-          body: "Devel build: ${{ env.VERSION }}"
+          body: "Daily build: ${{ env.VERSION }}"
 ```
 
 ## Docker Workflow (GitHub Actions)
@@ -40766,14 +41285,16 @@ jobs:
 | **Standard** | `docker/Dockerfile` | alpine | App binary only |
 | **Development** | `docker/Dockerfile.dev` | alpine | App binary + debug tooling, `:devel` tag |
 
-**Development image base:** `docker/Dockerfile.dev` builds the current source into a self-contained development image using the same upstream runtime base as `docker/Dockerfile` (for example, `alpine:latest`) and adds development tooling. It MUST NOT use this project’s `:latest`, `{commit_id}`, or other registry tag as its `FROM` image. The `:latest` project tag is published only by a version-tag release, so a scheduled devel build cannot depend on it; the devel job remains independently buildable and does not need to publish a standard image or tag first.
+**Development image base:** `docker/Dockerfile.dev` builds the current source into a self-contained development image using the same upstream runtime base as `docker/Dockerfile` (for example, `alpine:latest`) and adds development tooling. It MUST NOT use this project’s `:latest`, `{commit_id}`, or other registry tag as its `FROM` image. The `:latest` project tag is published only by a version-tag release, so a scheduled daily build cannot depend on it; the daily job remains independently buildable and does not need to publish a standard image or tag first.
 
 ### Triggers and Tags
 
 | Trigger | Tags |
 |---------|------|
 | **Any non-documentation push to main** | `{commit_id}` |
-| Push of a `*-beta` tag | `beta`, `{commit_id}` |
+| Push of a `*-beta` tag | `{version}`, `beta`, `{commit_id}` |
+| Push of a `*-alpha` tag | `{version}`, `alpha`, `{commit_id}` |
+| Push of a `*-devel` tag | `{version}`, `{commit_id}` |
 | Version tag (a stable tag, with or without a leading `v` or `V`) | `{version}`, `latest`, `{yymm}` |
 
 **Notes:**
@@ -40801,6 +41322,8 @@ on:
       - '[vV][0-9]*'
       - '[0-9]*'
       - '*-beta'
+      - '*-alpha'
+      - '*-devel'
   schedule:
     - cron: '0 4 * * *'
   workflow_dispatch:
@@ -40815,7 +41338,14 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.github/workflows/ci.yml
+    with:
+      gate: true
+
   build-standard:
+    needs: [checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     if: github.event_name != 'schedule'
@@ -40855,13 +41385,21 @@ jobs:
           if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
           printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
           echo "YYMM=$(date +"%y%m")" >> "$GITHUB_ENV"
-          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta ]]; then
+          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta && "${CONTEXT_REF}" != refs/tags/*-alpha && "${CONTEXT_REF}" != refs/tags/*-devel ]]; then
             VERSION="${GITHUB_REF#refs/tags/}"
             echo "VERSION=${VERSION#[vV]}" >> "$GITHUB_ENV"
             echo "IS_TAG=true" >> "$GITHUB_ENV"
           elif [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
             BETA_TAG="${GITHUB_REF#refs/tags/}"
             echo "VERSION=${BETA_TAG#[vV]}" >> "$GITHUB_ENV"
+            echo "IS_TAG=false" >> "$GITHUB_ENV"
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-alpha ]]; then
+            ALPHA_TAG="${GITHUB_REF#refs/tags/}"
+            echo "VERSION=${ALPHA_TAG#[vV]}" >> "$GITHUB_ENV"
+            echo "IS_TAG=false" >> "$GITHUB_ENV"
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-devel ]]; then
+            DEVEL_TAG="${GITHUB_REF#refs/tags/}"
+            echo "VERSION=${DEVEL_TAG#[vV]}" >> "$GITHUB_ENV"
             echo "IS_TAG=false" >> "$GITHUB_ENV"
           else
             echo "VERSION=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
@@ -40884,7 +41422,15 @@ jobs:
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
           else
             if [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
               TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
+            fi
+            if [[ "${CONTEXT_REF}" == refs/tags/*-alpha ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:alpha"
+            fi
+            if [[ "${CONTEXT_REF}" == refs/tags/*-devel ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
             fi
           fi
 
@@ -40991,6 +41537,7 @@ jobs:
           done
 
   build-devel:
+    needs: [checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main')
@@ -41022,7 +41569,7 @@ jobs:
           # ghcr.io requires a lowercase image path
           echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
-          echo "VERSION=devel-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          echo "VERSION=daily-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
           # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for -ldflags and the environment file, never shell source
@@ -41062,7 +41609,7 @@ jobs:
           docker rm -fv "$N" >/dev/null
           [ "$ok" -eq 0 ]
 
-      - name: Build and push (devel)
+      - name: Build and push (daily)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
@@ -41138,7 +41685,9 @@ jobs:
 | Latest stable | `{name}:latest` |
 | Specific version | `{name}:1.2.3` |
 | Development | `{name}:devel` (built by the `build-devel` job in `docker.yml`) |
-| Beta | `{name}:beta` |
+| Beta | `{name}:{version}`, `{name}:beta` |
+| Alpha | `{name}:{version}`, `{name}:alpha` |
+| Devel | `{name}:{version}` |
 | Commit | `{name}:abc1234` |
 
 **Schedule:** `docker.yml` also runs daily at `0 4 * * *` (in addition to push and `workflow_dispatch`) to keep `:devel` fresh even without new commits; the `build-standard` job skips scheduled runs, so only `build-devel` executes on the daily cron.
@@ -41192,11 +41741,13 @@ For self-hosted runners, change `runs-on: ubuntu-26.04` to your runner label.
 
 | File | Trigger | Purpose |
 |------|---------|---------|
-| `ci.yml` | Code pushes and pull requests; markdown-only/documentation-only branch events are filtered; weekly schedule for security jobs | Build, test, lint, coverage, security jobs |
+| `ci.yml` | Code pushes and pull requests; markdown-only/documentation-only branch events are filtered; weekly schedule for security jobs; called by every publishing workflow as its gate | Build, test, lint, coverage, security jobs |
 | `release.yml` | Tag push (a stable tag, with or without a leading `v` or `V`) | Production releases |
 | `beta.yml` | Push of a `*-beta` tag | Beta releases |
-| `devel.yml` | Daily at 3am UTC + non-documentation push to main | Rolling devel platform-binary release artifacts only; never a container image |
-| `docker.yml` | Non-documentation push to `main`, version tags, `*-beta` tags and the daily schedule | Docker images; the `:devel` image is built only by its `build-devel` job |
+| `alpha.yml` | Push of an `*-alpha` tag | Alpha releases |
+| `devel.yml` | Push of a `*-devel` tag | Devel releases |
+| `daily.yml` | Daily at 3am UTC + non-documentation push to main | Rolling daily platform-binary release artifacts only; never a container image |
+| `docker.yml` | Non-documentation push to `main`, version tags (stable, `*-beta`, `*-alpha`, `*-devel`) and the daily schedule | Docker images; the `:devel` image is built only by its `build-devel` job |
 | `licenses.yml` | Code-changing push and pull request (documentation-only filtered), `workflow_dispatch` | Dependency license check (recommended, not required) |
 
 ## CI Workflow (Gitea/Forgejo Actions)
@@ -41207,6 +41758,12 @@ For self-hosted runners, change `runs-on: ubuntu-26.04` to your runner label.
 name: CI
 
 on:
+  # The publishing workflows call this file so that nothing is released or published when a check fails
+  workflow_call:
+    inputs:
+      gate:
+        type: boolean
+        default: true
   push:
     branches: [main]
     # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
@@ -41230,12 +41787,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   lint:
-    if: github.event_name != 'schedule'
+    if: inputs.gate || github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     container:
@@ -41297,7 +41854,7 @@ jobs:
           fi
 
   test:
-    if: github.event_name != 'schedule'
+    if: inputs.gate || github.event_name != 'schedule'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -41327,7 +41884,7 @@ jobs:
           fi
 
   build:
-    if: github.event_name != 'schedule'
+    if: inputs.gate || github.event_name != 'schedule'
     needs: [lint, test]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -41385,6 +41942,8 @@ on:
       - '[vV][0-9]*'
       - '[0-9]*'
       - '!*-beta'
+      - '!*-alpha'
+      - '!*-devel'
   workflow_dispatch: {}
 
 concurrency:
@@ -41399,7 +41958,14 @@ env:
   INTERNAL_NAME: {internal_name}
 
 jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.gitea/workflows/ci.yml
+    with:
+      gate: true
+
   build:
+    needs: [checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -41482,7 +42048,7 @@ jobs:
 
 
   release:
-    needs: build
+    needs: [checks, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -41505,7 +42071,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           # VERSION for version.txt (strip v if present)
           echo "VERSION=${TAG#[vV]}" >> "$GITHUB_ENV"
-          # RELEASE_TAG: a stable tag already starts with v (the trigger is v*); a beta tag is kept as written
+          # RELEASE_TAG: a stable tag already starts with v (the trigger is v*); a pre-release tag is kept as written
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Create version.txt
@@ -41533,7 +42099,7 @@ jobs:
         run: |
           # the change set since the previous tag of the same kind, plus a breaking-changes section (BREAKING CHANGE in a commit message)
           git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
-          PREV="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' "${{ env.RELEASE_TAG }}^" 2>/dev/null || true)"
+          PREV="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' --exclude '*-alpha' --exclude '*-devel' "${{ env.RELEASE_TAG }}^" 2>/dev/null || true)"
           RANGE="${PREV:+$PREV..}${{ env.RELEASE_TAG }}"
           {
             echo "## Changes"
@@ -41569,7 +42135,7 @@ name: Beta Release
 
 on:
   push:
-    # A beta is published by pushing a -beta tag, YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta (created by the maintainer); there is no beta branch
+    # A beta release is published by pushing a -beta tag, YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta (created by the maintainer); there is no beta branch
     tags:
       - '*-beta'
   workflow_dispatch:
@@ -41586,6 +42152,12 @@ env:
   INTERNAL_NAME: {internal_name}
 
 jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.gitea/workflows/ci.yml
+    with:
+      gate: true
+
   # Compute VERSION once — matrix legs must never each compute their own timestamp
   version:
     runs-on: ubuntu-26.04
@@ -41605,7 +42177,7 @@ jobs:
           echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [version]
+    needs: [checks, version]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -41688,7 +42260,7 @@ jobs:
 
 
   release:
-    needs: [version, build]
+    needs: [checks, version, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -41763,32 +42335,23 @@ jobs:
           prerelease: true
 ```
 
-## Devel Workflow (Gitea/Forgejo Actions)
+## Alpha Workflow (Gitea/Forgejo Actions)
 
-**File:** `.gitea/workflows/devel.yml`
-
-This workflow publishes the rolling platform-binary release artifacts from the current commit. It does not build or publish the `:devel` container image; that image is built only by `docker.yml`'s `build-devel` job.
+**File:** `.gitea/workflows/alpha.yml`
 
 ```yaml
-name: Devel Build
+name: Alpha Release
 
 on:
-  schedule:
-    # 3am UTC daily
-    - cron: '0 3 * * *'
   push:
-    branches:
-      - main
-    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - '.claude/**'
+    # An alpha release is published by pushing an -alpha tag, YYYYMMDDHHMMSS-alpha or MAJOR.MINOR.PATCH-alpha (created by the maintainer); there is no alpha branch
+    tags:
+      - '*-alpha'
   workflow_dispatch:
 
 concurrency:
-  group: devel-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+  group: alpha-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -41798,22 +42361,32 @@ env:
   INTERNAL_NAME: {internal_name}
 
 jobs:
-  # Compute VERSION once — matrix legs must never each compute their own value.
-  # Devel identity is the commit being built, not release.txt or a timestamp.
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.gitea/workflows/ci.yml
+    with:
+      gate: true
+
+  # Compute VERSION once — matrix legs must never each compute their own timestamp
   version:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     outputs:
       version: ${{ steps.set.outputs.version }}
+      tag: ${{ steps.set.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Compute version
         id: set
         run: |
-          echo "version=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          # The pushed -alpha tag carries the version; a manual run selects that existing tag as its ref and never computes a new stamp
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then echo "::error::alpha.yml runs for an existing *-alpha tag only (a manual run selects that tag as the ref)" >&2; exit 1; fi; if ! [[ "${GITHUB_REF_NAME}" =~ ^([0-9]{14}|[vV]?[0-9]+\.[0-9]+\.[0-9]+)-alpha$ ]]; then echo "::error::an alpha tag is YYYYMMDDHHMMSS-alpha, or MAJOR.MINOR.PATCH-alpha with an optional leading v or V" >&2; exit 1; fi
+          BASE="${GITHUB_REF_NAME%-alpha}"
+          echo "version=${BASE#[vV]}-alpha" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [version]
+    needs: [checks, version]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -41896,7 +42469,7 @@ jobs:
 
 
   release:
-    needs: [version, build]
+    needs: [checks, version, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     container:
@@ -41938,27 +42511,450 @@ jobs:
           sha256sum -- "$@" > sha256.txt
           sha512sum -- "$@" > sha512.txt
 
-      - name: Delete previous devel release
+      - name: Generate release notes
+        run: |
+          # the change set since the previous tag of the same kind, plus a breaking-changes section (BREAKING CHANGE in a commit message)
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '*-alpha' "${{ needs.version.outputs.tag }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ needs.version.outputs.tag }}"
+          {
+            echo "## Changes"
+            git log --no-merges --format='- %s (%h)' "$RANGE"
+            BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+            echo; echo "## Breaking changes"; echo "${BREAKING:-None.}"
+          } > release-notes.md
+
+      - name: Replace an existing release
         env:
+          TAG: ${{ needs.version.outputs.tag }}
           CONTEXT_REPOSITORY: ${{ github.repository }}
           CONTEXT_SERVER_URL: ${{ github.server_url }}
         run: |
-          # Use Gitea API to delete previous devel release
-          curl -X DELETE \
+          curl -q -sS -X DELETE \
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/devel" || true
-          curl -X DELETE \
-            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/tags/devel" || true
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}" || true
 
       - name: Create Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
         with:
-          tag_name: devel
-          name: "Devel Build ${{ env.VERSION }}"
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ env.VERSION }}
+          files: binaries/*
+          body_path: release-notes.md
+          prerelease: true
+```
+
+## Devel Workflow (Gitea/Forgejo Actions)
+
+**File:** `.gitea/workflows/devel.yml`
+
+```yaml
+name: Devel Release
+
+on:
+  push:
+    # A devel release is published by pushing a -devel tag, YYYYMMDDHHMMSS-devel or MAJOR.MINOR.PATCH-devel (created by the maintainer); there is no devel branch
+    tags:
+      - '*-devel'
+  workflow_dispatch:
+
+concurrency:
+  group: devel-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.gitea/workflows/ci.yml
+    with:
+      gate: true
+
+  # Compute VERSION once — matrix legs must never each compute their own timestamp
+  version:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.set.outputs.version }}
+      tag: ${{ steps.set.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: set
+        run: |
+          # The pushed -devel tag carries the version; a manual run selects that existing tag as its ref and never computes a new stamp
+          if [[ "${GITHUB_REF_TYPE}" != "tag" ]]; then echo "::error::devel.yml runs for an existing *-devel tag only (a manual run selects that tag as the ref)" >&2; exit 1; fi; if ! [[ "${GITHUB_REF_NAME}" =~ ^([0-9]{14}|[vV]?[0-9]+\.[0-9]+\.[0-9]+)-devel$ ]]; then echo "::error::a devel tag is YYYYMMDDHHMMSS-devel, or MAJOR.MINOR.PATCH-devel with an optional leading v or V" >&2; exit 1; fi
+          BASE="${GITHUB_REF_NAME%-devel}"
+          echo "version=${BASE#[vV]}-devel" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [checks, version]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: windows
+            goarch: arm64
+            ext: .exe
+          - goos: freebsd
+            goarch: amd64
+          - goos: freebsd
+            goarch: arm64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(date -u -d @"${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_ENV"
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for -ldflags and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Build server
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+
+  release:
+    needs: [checks, version, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      # SBOM tooling lives in the job container image (the release job's `container:`) — never install it on the runner
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          GOFLAGS=-buildvcs=false cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
+
+      - name: Generate checksums
+        run: |
+          cd "$GITHUB_WORKSPACE/binaries"
+          set -- *
+          sha256sum -- "$@" > sha256.txt
+          sha512sum -- "$@" > sha512.txt
+
+      - name: Generate release notes
+        run: |
+          # the change set since the previous tag of the same kind, plus a breaking-changes section (BREAKING CHANGE in a commit message)
+          git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
+          PREV="$(git describe --tags --abbrev=0 --match '*-devel' "${{ needs.version.outputs.tag }}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${{ needs.version.outputs.tag }}"
+          {
+            echo "## Changes"
+            git log --no-merges --format='- %s (%h)' "$RANGE"
+            BREAKING="$(git log --no-merges --format='- %s (%h)' --grep='BREAKING CHANGE' "$RANGE")"
+            echo; echo "## Breaking changes"; echo "${BREAKING:-None.}"
+          } > release-notes.md
+
+      - name: Replace an existing release
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
+        run: |
+          curl -q -sS -X DELETE \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/${TAG}" || true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: ${{ env.VERSION }}
+          files: binaries/*
+          body_path: release-notes.md
+          prerelease: true
+```
+
+## Daily Workflow (Gitea/Forgejo Actions)
+
+**File:** `.gitea/workflows/daily.yml`
+
+This workflow publishes the rolling platform-binary release artifacts from the current commit. It does not build or publish the `:devel` container image; that image is built only by `docker.yml`'s `build-devel` job.
+
+```yaml
+name: Daily Build
+
+on:
+  schedule:
+    # 3am UTC daily
+    - cron: '0 3 * * *'
+  push:
+    branches:
+      - main
+    # Markdown-only and documentation-only pushes never build (tag pushes and the schedule are unaffected)
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
+  workflow_dispatch:
+
+concurrency:
+  group: daily-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  PROJECT_NAME: {project_name}
+  INTERNAL_NAME: {internal_name}
+
+jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.gitea/workflows/ci.yml
+    with:
+      gate: true
+
+  # Compute VERSION once — matrix legs must never each compute their own value.
+  # Daily identity is the commit being built, not release.txt or a timestamp.
+  version:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.set.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Compute version
+        id: set
+        run: |
+          echo "version=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [checks, version]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+            ext: .exe
+          - goos: windows
+            goarch: arm64
+            ext: .exe
+          - goos: freebsd
+            goarch: amd64
+          - goos: freebsd
+            goarch: arm64
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set build info
+        env:
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+        run: |
+          echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> "$GITHUB_ENV"
+          echo "BUILD_DATE=$(date -u -d @"${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_ENV"
+          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
+          # Never guess or assume - must be explicitly defined by user
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for -ldflags and the environment file, never shell source
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
+
+      - name: Build server
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+
+      # CLI build - only if src/client/ directory exists
+      - name: Build CLI
+        if: hashFiles('src/client/**') != ''
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: 0
+        run: |
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
+
+      - name: Upload server artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+      - name: Upload CLI artifact
+        if: hashFiles('src/client/**') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+
+
+  release:
+    needs: [checks, version, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    container:
+      image: casjaysdev/go:latest
+      options: "--user 0:0"
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: binaries
+          merge-multiple: true
+
+      - name: Set version
+        run: echo "VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+
+      - name: Create version.txt
+        run: echo "${{ env.VERSION }}" > binaries/version.txt
+
+      - name: Create source archive
+        run: |
+          tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' \
+            --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' \
+            -czf binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-source.tar.gz .
+
+      # SBOM tooling lives in the job container image (the release job's `container:`) — never install it on the runner
+      - name: Generate SBOM (CycloneDX)
+        run: |
+          GOFLAGS=-buildvcs=false cyclonedx-gomod mod -json -output "binaries/${{ env.PROJECT_NAME }}-${{ env.VERSION }}-sbom.cdx.json"
+
+      - name: Generate checksums
+        run: |
+          cd "$GITHUB_WORKSPACE/binaries"
+          set -- *
+          sha256sum -- "$@" > sha256.txt
+          sha512sum -- "$@" > sha512.txt
+
+      - name: Delete previous daily release
+        env:
+          CONTEXT_REPOSITORY: ${{ github.repository }}
+          CONTEXT_SERVER_URL: ${{ github.server_url }}
+        run: |
+          # Use Gitea API to delete previous daily release
+          curl -X DELETE \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/releases/tags/daily" || true
+          curl -X DELETE \
+            -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+            "${CONTEXT_SERVER_URL}/api/v1/repos/${CONTEXT_REPOSITORY}/tags/daily" || true
+
+      - name: Create Release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3.1.1
+        with:
+          tag_name: daily
+          name: "Daily Build ${{ env.VERSION }}"
           files: binaries/*
           prerelease: true
-          body: "Devel build: ${{ env.VERSION }}"
+          body: "Daily build: ${{ env.VERSION }}"
 ```
 
 ## Docker Workflow (Gitea/Forgejo Actions)
@@ -41981,6 +42977,8 @@ on:
       - '[vV][0-9]*'
       - '[0-9]*'
       - '*-beta'
+      - '*-alpha'
+      - '*-devel'
   schedule:
     - cron: '0 4 * * *'
   workflow_dispatch:
@@ -41996,7 +42994,14 @@ env:
   # Format: {gitea-server}/owner/repo -> extracts server for registry
 
 jobs:
+  # The checks of ci.yml, run in this same run; every publishing job needs them
+  checks:
+    uses: ./.gitea/workflows/ci.yml
+    with:
+      gate: true
+
   build-standard:
+    needs: [checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     if: github.event_name != 'schedule'
@@ -42047,7 +43052,7 @@ jobs:
           if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
           printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$GITHUB_ENV"
           echo "YYMM=$(date +"%y%m")" >> "$GITHUB_ENV"
-          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta ]]; then
+          if [[ "${CONTEXT_REF}" == refs/tags/* && "${CONTEXT_REF}" != refs/tags/*-beta && "${CONTEXT_REF}" != refs/tags/*-alpha && "${CONTEXT_REF}" != refs/tags/*-devel ]]; then
             VERSION="${GITHUB_REF_NAME}"
             # Strip 'v' prefix
             echo "VERSION=${VERSION#[vV]}" >> "$GITHUB_ENV"
@@ -42055,6 +43060,14 @@ jobs:
           elif [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
             BETA_TAG="${GITHUB_REF_NAME}"
             echo "VERSION=${BETA_TAG#[vV]}" >> "$GITHUB_ENV"
+            echo "IS_TAG=false" >> "$GITHUB_ENV"
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-alpha ]]; then
+            ALPHA_TAG="${GITHUB_REF_NAME}"
+            echo "VERSION=${ALPHA_TAG#[vV]}" >> "$GITHUB_ENV"
+            echo "IS_TAG=false" >> "$GITHUB_ENV"
+          elif [[ "${CONTEXT_REF}" == refs/tags/*-devel ]]; then
+            DEVEL_TAG="${GITHUB_REF_NAME}"
+            echo "VERSION=${DEVEL_TAG#[vV]}" >> "$GITHUB_ENV"
             echo "IS_TAG=false" >> "$GITHUB_ENV"
           else
             echo "VERSION=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
@@ -42078,9 +43091,17 @@ jobs:
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
           else
-            # A *-beta tag also gets the beta image tag
+            # A pre-release tag also gets its version tag; beta and alpha also get their channel tag
             if [[ "${CONTEXT_REF}" == refs/tags/*-beta ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
               TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
+            fi
+            if [[ "${CONTEXT_REF}" == refs/tags/*-alpha ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:alpha"
+            fi
+            if [[ "${CONTEXT_REF}" == refs/tags/*-devel ]]; then
+              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
             fi
           fi
 
@@ -42187,6 +43208,7 @@ jobs:
           done
 
   build-devel:
+    needs: [checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/main')
@@ -42227,7 +43249,7 @@ jobs:
           # ghcr.io requires a lowercase image path
           echo "IMAGE_NAME=$(echo "${CONTEXT_REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
           echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
-          echo "VERSION=devel-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+          echo "VERSION=daily-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
           # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
           if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
           # One line, empty or an http(s) URL without quotes, spaces or shell characters: it is data for -ldflags and the environment file, never shell source
@@ -42267,7 +43289,7 @@ jobs:
           docker rm -fv "$N" >/dev/null
           [ "$ok" -eq 0 ]
 
-      - name: Build and push (devel)
+      - name: Build and push (daily)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
@@ -42402,7 +43424,7 @@ GitLab uploads job artifacts after the job's last step, so the staged files are 
 
 ```yaml
 # GitLab CI/CD Pipeline for {project_name}
-# Equivalent to GitHub Actions: release.yml, beta.yml, devel.yml (rolling platform-binary release only), docker.yml (including the sole :devel image job), and the jobs of ci.yml (lint, coverage, secret-scan, workflow-policy, vuln-scan, image-scan)
+# Equivalent to GitHub Actions: release.yml, beta.yml, alpha.yml, devel.yml, daily.yml (rolling platform-binary release only), docker.yml (including the sole :devel image job), and the jobs of ci.yml (lint, coverage, secret-scan, workflow-policy, vuln-scan, image-scan)
 
 variables:
   PROJECT_NAME: "{project_name}"
@@ -42461,7 +43483,8 @@ lint:
     - staticcheck ./...
     - if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi
   rules:
-    - if: $CI_PIPELINE_SOURCE != "schedule"
+    # lint gates every publishing pipeline, the scheduled ones included
+    - when: on_success
 
 secret-scan:
   stage: security
@@ -42728,6 +43751,8 @@ test:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-alpha$/
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-devel$/
     - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
     - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "image"
 
@@ -42763,7 +43788,7 @@ release:
     # job pre-strips the `v` or `V` prefix before exporting
     - echo "${RELEASE_VERSION}" > binaries/version.txt
     - git fetch --quiet --tags --unshallow 2>/dev/null || git fetch --quiet --tags
-    - PREV_TAG="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' "${CI_COMMIT_TAG}^" 2>/dev/null || true)"
+    - PREV_TAG="$(git describe --tags --abbrev=0 --match '[0-9]*' --match 'v[0-9]*' --match 'V[0-9]*' --exclude '*-beta' --exclude '*-alpha' --exclude '*-devel' "${CI_COMMIT_TAG}^" 2>/dev/null || true)"
     - RANGE="${CI_COMMIT_TAG}"
     - if [ -n "$PREV_TAG" ]; then RANGE="${PREV_TAG}..${CI_COMMIT_TAG}"; fi
     - |
@@ -42886,7 +43911,60 @@ build:beta:
     - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
 
 # =============================================================================
-# DEVEL PLATFORM-BINARY RELEASE (Scheduled + main push) - All 8 platforms; not the :devel container image
+# ALPHA BUILDS (push of an -alpha tag: YYYYMMDDHHMMSS-alpha or MAJOR.MINOR.PATCH-alpha)
+# =============================================================================
+
+build:alpha:
+  <<: *go-build
+  stage: build
+  before_script:
+    # All tooling is pre-installed in casjaysdev/go:latest — never `apk add` in a CI job
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @"${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
+    - |
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      export OFFICIAL_SITE="$SITE"
+    - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+  script:
+    - mkdir -p binaries
+    # Build all 8 platforms
+    - GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-linux-amd64" ./src
+    - GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-linux-arm64" ./src
+    - GOOS=darwin GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-darwin-amd64" ./src
+    - GOOS=darwin GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-darwin-arm64" ./src
+    - GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-windows-amd64.exe" ./src
+    - GOOS=windows GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-windows-arm64.exe" ./src
+    - GOOS=freebsd GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-freebsd-amd64" ./src
+    - GOOS=freebsd GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-freebsd-arm64" ./src
+    # Build CLI if exists
+    - if [ -d "src/client" ]; then GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-linux-amd64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-linux-arm64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=darwin GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-darwin-amd64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=darwin GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-darwin-arm64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-windows-amd64.exe" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=windows GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-windows-arm64.exe" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=freebsd GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-freebsd-amd64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=freebsd GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-freebsd-arm64" ./src/client; fi
+    # Build Agent if exists
+    # Export VERSION via dotenv so release:alpha (which creates version.txt,
+    # checksums, and the GitLab Release) never recomputes the timestamp - the
+    # release tag always matches the identity embedded in these binaries
+    - echo "RELEASE_VERSION=${VERSION}" > release.env
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*
+    reports:
+      dotenv: release.env
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-alpha$/
+
+# =============================================================================
+# DEVEL BUILDS (push of a -devel tag: YYYYMMDDHHMMSS-devel or MAJOR.MINOR.PATCH-devel)
 # =============================================================================
 
 build:devel:
@@ -42894,7 +43972,60 @@ build:devel:
   stage: build
   before_script:
     # All tooling is pre-installed in casjaysdev/go:latest — never `apk add` in a CI job
-    # Devel identity is the commit being built, not a timestamp
+    - export VERSION="${CI_COMMIT_TAG#[vV]}"
+    - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
+    - export BUILD_EPOCH="$(date -u +%s)"
+    - export BUILD_DATE="$(date -u -d @"${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
+    - |
+      if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${OFFICIAL_SITE:-}"; fi
+      case "$SITE" in ''|http://*|https://*) ;; *) echo "OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+      if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+      export OFFICIAL_SITE="$SITE"
+    - export LDFLAGS="-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'"
+  script:
+    - mkdir -p binaries
+    # Build all 8 platforms
+    - GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-linux-amd64" ./src
+    - GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-linux-arm64" ./src
+    - GOOS=darwin GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-darwin-amd64" ./src
+    - GOOS=darwin GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-darwin-arm64" ./src
+    - GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-windows-amd64.exe" ./src
+    - GOOS=windows GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-windows-arm64.exe" ./src
+    - GOOS=freebsd GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-freebsd-amd64" ./src
+    - GOOS=freebsd GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-freebsd-arm64" ./src
+    # Build CLI if exists
+    - if [ -d "src/client" ]; then GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-linux-amd64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-linux-arm64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=darwin GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-darwin-amd64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=darwin GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-darwin-arm64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=windows GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-windows-amd64.exe" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=windows GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-windows-arm64.exe" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=freebsd GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-freebsd-amd64" ./src/client; fi
+    - if [ -d "src/client" ]; then GOOS=freebsd GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "binaries/${PROJECT_NAME}-cli-freebsd-arm64" ./src/client; fi
+    # Build Agent if exists
+    # Export VERSION via dotenv so release:devel (which creates version.txt,
+    # checksums, and the GitLab Release) never recomputes the timestamp - the
+    # release tag always matches the identity embedded in these binaries
+    - echo "RELEASE_VERSION=${VERSION}" > release.env
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*
+    reports:
+      dotenv: release.env
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-devel$/
+
+# =============================================================================
+# DAILY PLATFORM-BINARY RELEASE (Scheduled + main push) - All 8 platforms; not the :devel container image
+# =============================================================================
+
+build:daily:
+  <<: *go-build
+  stage: build
+  before_script:
+    # All tooling is pre-installed in casjaysdev/go:latest — never `apk add` in a CI job
+    # Daily identity is the commit being built, not a timestamp
     - export VERSION="${CI_COMMIT_SHA:0:7}"
     - export COMMIT_ID="${CI_COMMIT_SHA:0:7}"
     - echo "RELEASE_VERSION=${COMMIT_ID}" > release.env
@@ -42977,13 +44108,47 @@ sbom:beta:
   rules:
     - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
 
+sbom:alpha:
+  image: $BUILD_IMAGE
+  stage: package
+  needs:
+    # Pulls in RELEASE_VERSION via dotenv so the SBOM file name matches the
+    # version embedded in build:alpha's binaries - never recomputed here
+    - build:alpha
+  script:
+    - mkdir -p binaries
+    - cyclonedx-gomod mod -json -output "binaries/${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json"
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*-sbom.cdx.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-alpha$/
+
 sbom:devel:
+  image: $BUILD_IMAGE
+  stage: package
+  needs:
+    # Pulls in RELEASE_VERSION via dotenv so the SBOM file name matches the
+    # version embedded in build:devel's binaries - never recomputed here
+    - build:devel
+  script:
+    - mkdir -p binaries
+    - cyclonedx-gomod mod -json -output "binaries/${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json"
+  artifacts:
+    paths:
+      - binaries/${PROJECT_NAME}-*-sbom.cdx.json
+    expire_in: 1 week
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-devel$/
+
+sbom:daily:
   image: $BUILD_IMAGE
   stage: package
   needs:
     - test
   before_script:
-    # Devel identity is the commit, not a timestamp - matches build:devel
+    # Daily identity is the commit, not a timestamp - matches build:daily
     - export VERSION="${CI_COMMIT_SHA:0:7}"
   script:
     - mkdir -p binaries
@@ -42997,7 +44162,7 @@ sbom:devel:
     - if: $CI_COMMIT_BRANCH == "main"
 
 # =============================================================================
-# RELEASE PUBLISH (Beta + Devel) - real GitLab Release objects, mirroring the
+# RELEASE PUBLISH (Beta, Alpha, Devel, Daily) - real GitLab Release objects, mirroring the
 # stable release job above (source archive + SBOM + checksums, in that order)
 # =============================================================================
 
@@ -43066,6 +44231,71 @@ release:beta:
   rules:
     - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
 
+release:alpha:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - build:alpha
+    - sbom:alpha
+    - test
+  script:
+    - command -v curl >/dev/null || apk add --no-cache curl
+    # a release that already exists for this tag is replaced
+    - 'curl -q -sS -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG" || true'
+    - mkdir -p binaries
+    # VERSION comes from build:alpha's dotenv (RELEASE_VERSION) - never
+    # recomputed here, so the release tag always matches the identity
+    # embedded in the binaries
+    - echo "${RELEASE_VERSION}" > binaries/version.txt
+    # Source archive - already-staged release assets (binaries, sbom,
+    # checksums) are excluded to avoid archiving our own output
+    - >
+      tar --exclude='.git' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='releases' --exclude='*.tar.gz' --exclude='binaries'
+      -czf "binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz" .
+    - cd binaries
+    - set -- version.txt "${PROJECT_NAME}"-*
+    - sha256sum -- "$@" > sha256.txt
+    - sha512sum -- "$@" > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+    expire_in: 1 week
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "Alpha $RELEASE_VERSION"
+    description: "Alpha release created by GitLab CI"
+    assets:
+      links:
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:alpha"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:alpha"
+        - name: "${PROJECT_NAME}-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-amd64?job=build:alpha"
+        - name: "${PROJECT_NAME}-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-arm64?job=build:alpha"
+        - name: "${PROJECT_NAME}-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-amd64.exe?job=build:alpha"
+        - name: "${PROJECT_NAME}-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-arm64.exe?job=build:alpha"
+        - name: "${PROJECT_NAME}-freebsd-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-freebsd-amd64?job=build:alpha"
+        - name: "${PROJECT_NAME}-freebsd-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-freebsd-arm64?job=build:alpha"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json?job=release:alpha"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:alpha"
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha256.txt?job=release:alpha"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha512.txt?job=release:alpha"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-alpha$/
+
 release:devel:
   stage: release
   image: registry.gitlab.com/gitlab-org/release-cli:latest
@@ -43073,17 +44303,82 @@ release:devel:
     - build:devel
     - sbom:devel
     - test
+  script:
+    - command -v curl >/dev/null || apk add --no-cache curl
+    # a release that already exists for this tag is replaced
+    - 'curl -q -sS -X DELETE -H "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases/$CI_COMMIT_TAG" || true'
+    - mkdir -p binaries
+    # VERSION comes from build:devel's dotenv (RELEASE_VERSION) - never
+    # recomputed here, so the release tag always matches the identity
+    # embedded in the binaries
+    - echo "${RELEASE_VERSION}" > binaries/version.txt
+    # Source archive - already-staged release assets (binaries, sbom,
+    # checksums) are excluded to avoid archiving our own output
+    - >
+      tar --exclude='.git' --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='releases' --exclude='*.tar.gz' --exclude='binaries'
+      -czf "binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz" .
+    - cd binaries
+    - set -- version.txt "${PROJECT_NAME}"-*
+    - sha256sum -- "$@" > sha256.txt
+    - sha512sum -- "$@" > sha512.txt
+  artifacts:
+    paths:
+      - binaries/version.txt
+      - binaries/sha256.txt
+      - binaries/sha512.txt
+      - binaries/${PROJECT_NAME}-*
+    expire_in: 1 week
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    name: "Devel $RELEASE_VERSION"
+    description: "Devel release created by GitLab CI"
+    assets:
+      links:
+        - name: "${PROJECT_NAME}-linux-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-linux-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-darwin-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-darwin-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-darwin-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-windows-amd64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-amd64.exe?job=build:devel"
+        - name: "${PROJECT_NAME}-windows-arm64.exe"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-windows-arm64.exe?job=build:devel"
+        - name: "${PROJECT_NAME}-freebsd-amd64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-freebsd-amd64?job=build:devel"
+        - name: "${PROJECT_NAME}-freebsd-arm64"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-freebsd-arm64?job=build:devel"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json?job=release:devel"
+        - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:devel"
+        - name: "sha256.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha256.txt?job=release:devel"
+        - name: "sha512.txt"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_TAG}/raw/binaries/sha512.txt?job=release:devel"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-devel$/
+
+release:daily:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - build:daily
+    - sbom:daily
+    - test
   before_script:
-    # Delete previous rolling devel release + tag via GitLab Releases API
+    # Delete previous rolling daily release + tag via GitLab Releases API
     - >
       curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}"
-      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/devel" || true
+      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases/daily" || true
     - >
       curl --request DELETE --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}"
-      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/repository/tags/devel" || true
+      "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/repository/tags/daily" || true
   script:
     - mkdir -p binaries
-    # Devel identity is the commit, not a timestamp - matches build:devel
+    # Daily identity is the commit, not a timestamp - matches build:daily
     - echo "${CI_COMMIT_SHA:0:7}" > binaries/version.txt
     # Source archive - already-staged release assets (binaries, sbom,
     # checksums) are excluded to avoid archiving our own output
@@ -43102,35 +44397,35 @@ release:devel:
       - binaries/${PROJECT_NAME}-*
     expire_in: 1 day
   release:
-    tag_name: "devel"
-    name: "Devel Build ${RELEASE_VERSION}"
-    description: "Devel build: ${RELEASE_VERSION}"
+    tag_name: "daily"
+    name: "Daily Build ${RELEASE_VERSION}"
+    description: "Daily build: ${RELEASE_VERSION}"
     assets:
       links:
         - name: "${PROJECT_NAME}-linux-amd64"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-linux-amd64?job=build:daily"
         - name: "${PROJECT_NAME}-linux-arm64"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-linux-arm64?job=build:daily"
         - name: "${PROJECT_NAME}-darwin-amd64"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-darwin-amd64?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-darwin-amd64?job=build:daily"
         - name: "${PROJECT_NAME}-darwin-arm64"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-darwin-arm64?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-darwin-arm64?job=build:daily"
         - name: "${PROJECT_NAME}-windows-amd64.exe"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-windows-amd64.exe?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-windows-amd64.exe?job=build:daily"
         - name: "${PROJECT_NAME}-windows-arm64.exe"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-windows-arm64.exe?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-windows-arm64.exe?job=build:daily"
         - name: "${PROJECT_NAME}-freebsd-amd64"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-freebsd-amd64?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-freebsd-amd64?job=build:daily"
         - name: "${PROJECT_NAME}-freebsd-arm64"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-freebsd-arm64?job=build:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-freebsd-arm64?job=build:daily"
         - name: "${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json?job=release:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-sbom.cdx.json?job=release:daily"
         - name: "${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz?job=release:daily"
         - name: "sha256.txt"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/sha256.txt?job=release:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/sha256.txt?job=release:daily"
         - name: "sha512.txt"
-          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/sha512.txt?job=release:devel"
+          url: "${CI_PROJECT_URL}/-/jobs/artifacts/${CI_COMMIT_SHA}/raw/binaries/sha512.txt?job=release:daily"
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TARGET == "binary"
     - if: $CI_COMMIT_BRANCH == "main"
@@ -43155,7 +44450,13 @@ docker:build:
       # Determine version and tags based on trigger
       if [ "${CI_COMMIT_TAG%-beta}" != "$CI_COMMIT_TAG" ]; then
         VERSION="${CI_COMMIT_TAG#[vV]}"
-        TAGS="-t $CI_REGISTRY_IMAGE:beta -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+        TAGS="-t $CI_REGISTRY_IMAGE:${VERSION} -t $CI_REGISTRY_IMAGE:beta -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      elif [ "${CI_COMMIT_TAG%-alpha}" != "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        TAGS="-t $CI_REGISTRY_IMAGE:${VERSION} -t $CI_REGISTRY_IMAGE:alpha -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+      elif [ "${CI_COMMIT_TAG%-devel}" != "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        TAGS="-t $CI_REGISTRY_IMAGE:${VERSION} -t $CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
       elif [ -n "$CI_COMMIT_TAG" ]; then
         VERSION="${CI_COMMIT_TAG#[vV]}"
         YYMM=$(date +%y%m)
@@ -43224,6 +44525,8 @@ docker:build:
     - if: $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/
     - if: $CI_COMMIT_BRANCH == "main"
     - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-alpha$/
+    - if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-devel$/
 
 # =============================================================================
 # DEVEL IMAGE BUILD (own job — non-documentation push to main + daily schedule)
@@ -43319,22 +44622,22 @@ Set these in GitLab Project → Settings → CI/CD → Variables:
 | `CI_REGISTRY_USER` | Registry username (auto-set) | `gitlab-ci-token` |
 | `CI_REGISTRY_PASSWORD` | Registry password (auto-set) | `$CI_JOB_TOKEN` |
 | `CI_REGISTRY_IMAGE` | Full image path (auto-set) | `registry.gitlab.com/org/project` |
-| `GITLAB_TOKEN` | NOT auto-set. A project access token with the `api` scope, added as a MASKED variable (Settings → Access tokens, then Settings → CI/CD → Variables). The `release:devel` job uses it to delete the previous rolling `devel` release and tag through the Releases API | `{token}` |
+| `GITLAB_TOKEN` | NOT auto-set. A project access token with the `api` scope, added as a MASKED variable (Settings → Access tokens, then Settings → CI/CD → Variables). The `release:daily` job uses it to delete the previous rolling `daily` release and tag through the Releases API | `{token}` |
 
-## GitLab Scheduled Pipelines (for Devel Builds)
+## GitLab Scheduled Pipelines (for Daily Builds)
 
 Create in GitLab Project → Build → Pipeline schedules:
 
 | Field | Value |
 |-------|-------|
-| Description | Devel Build |
+| Description | Daily Build |
 | Interval Pattern | `0 3 * * *` (3am UTC daily) |
 | Cron Timezone | UTC |
 | Target Branch | `main` |
 | Variables | `SCHEDULE_TARGET=binary` |
 | Activated | Yes |
 
-Also create a second schedule for the devel image, so `docker:devel` runs devel even without new commits:
+Also create a second schedule for the devel image, so `docker:devel` runs daily even without new commits:
 
 | Field | Value |
 |-------|-------|
@@ -43345,7 +44648,7 @@ Also create a second schedule for the devel image, so `docker:devel` runs devel 
 | Variables | `SCHEDULE_TARGET=image` |
 | Activated | Yes |
 
-`SCHEDULE_TARGET` is a schedule variable (Pipeline schedules → Variables) that says what a scheduled pipeline runs: `binary` runs the devel binary jobs (`test`, `build:devel` and the jobs that follow it), `image` runs `test` and then the devel image job (no image is built without the test suite), and a schedule without it runs neither, so the two schedules never start each other's jobs.
+`SCHEDULE_TARGET` is a schedule variable (Pipeline schedules → Variables) that says what a scheduled pipeline runs: `binary` runs the daily binary jobs (`test`, `build:daily` and the jobs that follow it), `image` runs `test` and then the devel image job (no image is built without the test suite), and a schedule without it runs neither, so the two schedules never start each other's jobs.
 
 ## Variable Mapping
 
@@ -43379,7 +44682,7 @@ Jenkins provides equivalent functionality to GitHub Actions, Gitea Actions, and 
 |---------|-------|
 | Agents | `arm64`, `amd64` (both required) |
 | Build | All 8 platforms in parallel |
-| Triggers | Tag push (release and `*-beta`), main, scheduled daily |
+| Triggers | Tag push (release, `*-beta`, `*-alpha`, `*-devel`), main, scheduled daily |
 
 ## Triggers (Matching GitHub Actions)
 
@@ -43387,10 +44690,12 @@ Jenkins provides equivalent functionality to GitHub Actions, Gitea Actions, and 
 |---------|----------------|---------------|
 | Tag push | `when { buildingTag() }` | `release.yml` |
 | Beta tag | `when { tag '*-beta' }` | `beta.yml` |
-| Main | `when { branch 'main' }` | `devel.yml` rolling platform-binary release (not the container image) |
+| Alpha tag | `when { tag '*-alpha' }` | `alpha.yml` |
+| Devel tag | `when { tag '*-devel' }` | `devel.yml` |
+| Main | `when { branch 'main' }` | `daily.yml` rolling platform-binary release (not the container image) |
 | Change request (fork or bot) | The multibranch source discovers pull requests (`changeRequest()`); Setup and the build stages run with `BUILD_TYPE=dev`, and no stage that publishes or logs in to a registry runs (those need `main`, a tag or a release `BUILD_TYPE`) | `ci.yml` on `pull_request` |
-| Scheduled | `triggers { cron('0 3 * * *') }` | `devel.yml` rolling platform-binary release schedule (not the container image) |
-| Docker stages | `when { anyOf { branch 'main'; buildingTag() } }` | `docker.yml` (main pushes and version/beta tags; never other branches) |
+| Scheduled | `triggers { cron('0 3 * * *') }` | `daily.yml` rolling platform-binary release schedule (not the container image) |
+| Docker stages | `when { anyOf { branch 'main'; buildingTag() } }` | `docker.yml` (main pushes and version tags; never other branches) |
 | Main + devel image | `when { branch 'main' }`; both global timers (`0 3 * * *` and `0 4 * * *`) trigger the one pipeline, so the stage also runs at 3am and 4am | `docker.yml` `build-devel` job (one 4am schedule; the extra 3am run is accepted because a Jenkins timer belongs to the whole job) |
 
 ## Jenkinsfile
@@ -43406,7 +44711,7 @@ pipeline {
     agent none
 
     triggers {
-        // Rolling devel platform-binary release at 3am UTC (matches GitHub Actions devel.yml).
+        // Rolling daily platform-binary release at 3am UTC (matches GitHub Actions daily.yml).
         // The main-branch Docker: Devel stage also runs at 3am and 4am because both timers trigger this pipeline.
         cron('0 3 * * *\n0 4 * * *')
     }
@@ -43467,17 +44772,25 @@ pipeline {
                         // Beta build (a -beta tag: YYYYMMDDHHMMSS-beta or MAJOR.MINOR.PATCH-beta) - matches beta.yml
                         env.BUILD_TYPE = 'beta'
                         env.VERSION = env.TAG_NAME.replaceFirst('^[vV]', '')
+                    } else if ((env.TAG_NAME ?: '') ==~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-alpha$/) {
+                        // Alpha build (an -alpha tag: YYYYMMDDHHMMSS-alpha or MAJOR.MINOR.PATCH-alpha) - matches alpha.yml
+                        env.BUILD_TYPE = 'alpha'
+                        env.VERSION = env.TAG_NAME.replaceFirst('^[vV]', '')
+                    } else if ((env.TAG_NAME ?: '') ==~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-devel$/) {
+                        // Devel build (a -devel tag: YYYYMMDDHHMMSS-devel or MAJOR.MINOR.PATCH-devel) - matches devel.yml
+                        env.BUILD_TYPE = 'devel'
+                        env.VERSION = env.TAG_NAME.replaceFirst('^[vV]', '')
                     } else if (env.TAG_NAME && !(env.TAG_NAME ==~ /^[vV]?\d+\.\d+\.\d+$/)) {
-                        // Neither a stable tag nor a -beta tag: nothing is built or published
-                        error("Tag '${env.TAG_NAME}' is not a release tag (MAJOR.MINOR.PATCH, optional leading v or V, or a -beta tag)")
+                        // Neither a stable tag nor an -alpha, -beta or -devel tag: nothing is built or published
+                        error("Tag '${env.TAG_NAME}' is not a release tag (MAJOR.MINOR.PATCH, optional leading v or V, or an -alpha, -beta or -devel tag)")
                     } else if (env.TAG_NAME) {
                         // Release build (stable tag push) - matches release.yml
                         env.BUILD_TYPE = 'release'
                         env.VERSION = env.TAG_NAME.replaceFirst('^[vV]', '')
                     } else if (env.BRANCH_NAME == 'main') {
-                        // Devel platform-binary release only - matches devel.yml; Docker images are built separately by the Docker pipeline
-                        // Devel identity is the commit being built, not a timestamp
-                        env.BUILD_TYPE = 'devel'
+                        // Daily platform-binary release only - matches daily.yml; Docker images are built separately by the Docker pipeline
+                        // Daily identity is the commit being built, not a timestamp
+                        env.BUILD_TYPE = 'daily'
                         env.VERSION = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
                     } else {
                         // Other branches exist only as change requests from forks or bots (the project's own branches are never pushed): dev build, never published
@@ -43500,6 +44813,126 @@ pipeline {
                 }
                 sh 'mkdir -p ${BINDIR} ${RELDIR} ${GO_CACHE} ${GO_BUILD}'
                 echo "Build type: ${BUILD_TYPE}, Version: ${VERSION}"
+            }
+        }
+
+        stage('Lint') {
+            agent { label 'amd64' }
+            steps {
+                sh '''
+                    docker run --rm \
+                        -v ${WORKSPACE}:/app \
+                        -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
+                        -w /app \
+                        casjaysdev/go:latest \
+                        sh -c 'go vet ./... && staticcheck ./... && if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi'
+                '''
+            }
+        }
+
+        stage('Test') {
+            agent { label 'amd64' }
+            steps {
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
+                        -w /app \
+                        casjaysdev/go:latest \
+                        go test -v -cover ./...
+                '''
+                // Coverage gate, the same 60% as the other providers: the profile goes to a temp dir, never into the workspace
+                sh '''
+                    mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+                    COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
+                    docker run --rm -v ${WORKSPACE}:/app -v ${COVDIR}:/cov -v ${GO_CACHE}:/usr/local/share/go/pkg/mod -v ${GO_BUILD}:/usr/local/share/go/cache -w /app casjaysdev/go:latest sh -c 'mkdir -p /cov/data && TMPDIR=/cov go test -cover ./... -args -test.gocoverdir=/cov/data && go tool covdata textfmt -i=/cov/data -o=/cov/coverage.out'
+                    PCT=$(docker run --rm -v ${WORKSPACE}:/app -v ${COVDIR}:/cov -w /app casjaysdev/go:latest go tool cover -func=/cov/coverage.out | awk '/^total:/ {gsub("%","",$3); print int($3)}')
+                    rm -rf "$COVDIR"
+                    [ "$PCT" -ge 60 ] || { echo "coverage ${PCT}% < 60%"; exit 1; }
+                '''
+            }
+        }
+
+        // Security - matches the ci.yml security jobs (secret scan, workflow policy, vulnerability scan, image scan)
+        stage('Security') {
+            parallel {
+                stage('Secret scan') {
+                    agent { label 'amd64' }
+                    steps {
+                        // Scheduled (timer) and manual (user) builds scan the full history with verified results only;
+                        // every other build scans the new commit with verified,unknown (the same contract as ci.yml)
+                        script {
+                            env.SCAN_FULL = (currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause') || currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause')) ? 'true' : 'false'
+                        }
+                        sh '''
+                            if [ "${SCAN_FULL}" = true ] || ! git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
+                                SCAN_ARGS="--results=verified"
+                            else
+                                SCAN_ARGS="--since-commit HEAD~1 --results=verified,unknown"
+                            fi
+                            docker run --rm -v ${WORKSPACE}:/repo -w /repo trufflesecurity/trufflehog:latest \
+                                git file://. ${SCAN_ARGS} --exclude-paths=.github/trufflehog-exclude.txt --fail
+                        '''
+                    }
+                }
+                stage('Workflow policy') {
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            bad=$(grep -RnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)|uses:[[:space:]]*[.]/' || true)
+                            if [ -n "$bad" ]; then echo "unpinned actions found:"; echo "$bad"; exit 1; fi
+                            bad=$(awk '
+                              BEGIN { bs = sprintf("%c", 92) }
+                              { line = $0; if (substr(line, length(line)) == bs) { buf = buf substr(line, 1, length(line) - 1); next }; line = buf line; buf = "" }
+                              line ~ /docker run|docker[.]image[(]|agent[[:space:]]*[{][[:space:]]*docker|image[[:space:]]+[^[:space:]]/ {
+                                n = split(line, t, /[[:space:]]+/)
+                                for (i = 1; i <= n; i++) {
+                                  r = t[i]; gsub("[^-A-Za-z0-9._/:@$]", "", r)
+                                  if (r ~ "^[a-z0-9][a-z0-9._-]*([/][a-z0-9][a-z0-9._-]*)*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$" && r ~ "[/:]" && r !~ "@sha256:" && r != "casjaysdev/go:latest" && r !~ "^local/") print FILENAME ":" FNR ": " r
+                                }
+                              }
+                            ' Jenkinsfile)
+                            if [ -n "$bad" ]; then echo "unpinned images found:"; echo "$bad"; exit 1; fi
+                        '''
+                    }
+                }
+                stage('Vulnerability scan') {
+                    when { expression { fileExists('go.sum') } }
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            docker run --rm \
+                                -v ${WORKSPACE}:/app \
+                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                                -v ${GO_BUILD}:/usr/local/share/go/cache \
+                                -w /app \
+                                casjaysdev/go:latest \
+                                govulncheck ./...
+                        '''
+                    }
+                }
+                stage('Image scan') {
+                    when { expression { fileExists('docker/Dockerfile') } }
+                    agent { label 'amd64' }
+                    steps {
+                        sh '''
+                            docker build --pull --no-cache -t local/scan-target:ci -f docker/Dockerfile .
+                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
+                                image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
+                        '''
+                    }
+                    post {
+                        always {
+                            sh 'docker rmi local/scan-target:ci || true'
+                        }
+                    }
+                }
             }
         }
 
@@ -43825,127 +45258,6 @@ pipeline {
             }
         }
 
-
-        stage('Lint') {
-            agent { label 'amd64' }
-            steps {
-                sh '''
-                    docker run --rm \
-                        -v ${WORKSPACE}:/app \
-                        -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
-                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
-                        -v ${GO_BUILD}:/usr/local/share/go/cache \
-                        -w /app \
-                        casjaysdev/go:latest \
-                        sh -c 'go vet ./... && staticcheck ./... && if ls tests/*.sh >/dev/null 2>&1; then shellcheck tests/*.sh && shfmt -d -i 2 -ci tests/*.sh; fi'
-                '''
-            }
-        }
-
-        stage('Test') {
-            agent { label 'amd64' }
-            steps {
-                sh '''
-                    docker run --rm \
-                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-                        -v ${WORKSPACE}:/app \
-                        -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
-                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
-                        -v ${GO_BUILD}:/usr/local/share/go/cache \
-                        -w /app \
-                        casjaysdev/go:latest \
-                        go test -v -cover ./...
-                '''
-                // Coverage gate, the same 60% as the other providers: the profile goes to a temp dir, never into the workspace
-                sh '''
-                    mkdir -p "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
-                    COVDIR=$(mktemp -d "${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs/${INTERNAL_NAME}-XXXXXX")
-                    docker run --rm -v ${WORKSPACE}:/app -v ${COVDIR}:/cov -v ${GO_CACHE}:/usr/local/share/go/pkg/mod -v ${GO_BUILD}:/usr/local/share/go/cache -w /app casjaysdev/go:latest sh -c 'mkdir -p /cov/data && TMPDIR=/cov go test -cover ./... -args -test.gocoverdir=/cov/data && go tool covdata textfmt -i=/cov/data -o=/cov/coverage.out'
-                    PCT=$(docker run --rm -v ${WORKSPACE}:/app -v ${COVDIR}:/cov -w /app casjaysdev/go:latest go tool cover -func=/cov/coverage.out | awk '/^total:/ {gsub("%","",$3); print int($3)}')
-                    rm -rf "$COVDIR"
-                    [ "$PCT" -ge 60 ] || { echo "coverage ${PCT}% < 60%"; exit 1; }
-                '''
-            }
-        }
-
-        // Security - matches the ci.yml security jobs (secret scan, workflow policy, vulnerability scan, image scan)
-        stage('Security') {
-            parallel {
-                stage('Secret scan') {
-                    agent { label 'amd64' }
-                    steps {
-                        // Scheduled (timer) and manual (user) builds scan the full history with verified results only;
-                        // every other build scans the new commit with verified,unknown (the same contract as ci.yml)
-                        script {
-                            env.SCAN_FULL = (currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause') || currentBuild.getBuildCauses('hudson.model.Cause$UserIdCause')) ? 'true' : 'false'
-                        }
-                        sh '''
-                            if [ "${SCAN_FULL}" = true ] || ! git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
-                                SCAN_ARGS="--results=verified"
-                            else
-                                SCAN_ARGS="--since-commit HEAD~1 --results=verified,unknown"
-                            fi
-                            docker run --rm -v ${WORKSPACE}:/repo -w /repo trufflesecurity/trufflehog:latest \
-                                git file://. ${SCAN_ARGS} --exclude-paths=.github/trufflehog-exclude.txt --fail
-                        '''
-                    }
-                }
-                stage('Workflow policy') {
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            bad=$(grep -RnE '^[[:space:]]*(-[[:space:]]+)?uses:' .github/ .gitea/ .forgejo/ 2>/dev/null | grep -vE '@[0-9a-f]{40}([[:space:]]|$)|uses:[[:space:]]*[.]/' || true)
-                            if [ -n "$bad" ]; then echo "unpinned actions found:"; echo "$bad"; exit 1; fi
-                            bad=$(awk '
-                              BEGIN { bs = sprintf("%c", 92) }
-                              { line = $0; if (substr(line, length(line)) == bs) { buf = buf substr(line, 1, length(line) - 1); next }; line = buf line; buf = "" }
-                              line ~ /docker run|docker[.]image[(]|agent[[:space:]]*[{][[:space:]]*docker|image[[:space:]]+[^[:space:]]/ {
-                                n = split(line, t, /[[:space:]]+/)
-                                for (i = 1; i <= n; i++) {
-                                  r = t[i]; gsub("[^-A-Za-z0-9._/:@$]", "", r)
-                                  if (r ~ "^[a-z0-9][a-z0-9._-]*([/][a-z0-9][a-z0-9._-]*)*(:[A-Za-z0-9._-]+)?(@sha256:[0-9a-f]+)?$" && r ~ "[/:]" && r !~ "@sha256:" && r != "casjaysdev/go:latest" && r !~ "^local/") print FILENAME ":" FNR ": " r
-                                }
-                              }
-                            ' Jenkinsfile)
-                            if [ -n "$bad" ]; then echo "unpinned images found:"; echo "$bad"; exit 1; fi
-                        '''
-                    }
-                }
-                stage('Vulnerability scan') {
-                    when { expression { fileExists('go.sum') } }
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker run --rm \
-                                -v ${WORKSPACE}:/app \
-                                -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
-                                -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
-                                -v ${GO_BUILD}:/usr/local/share/go/cache \
-                                -w /app \
-                                casjaysdev/go:latest \
-                                govulncheck ./...
-                        '''
-                    }
-                }
-                stage('Image scan') {
-                    when { expression { fileExists('docker/Dockerfile') } }
-                    agent { label 'amd64' }
-                    steps {
-                        sh '''
-                            docker build --pull --no-cache -t local/scan-target:ci -f docker/Dockerfile .
-                            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest \
-                                image --exit-code 1 --severity CRITICAL,HIGH local/scan-target:ci
-                        '''
-                    }
-                    post {
-                        always {
-                            sh 'docker rmi local/scan-target:ci || true'
-                        }
-                    }
-                }
-            }
-        }
-
         // Stable Release - matches release.yml (tag push only)
         stage('Release: Stable') {
             agent { label 'amd64' }
@@ -44041,7 +45353,54 @@ pipeline {
             }
         }
 
-        // Devel platform-binary release - matches devel.yml (main + scheduled), not the :devel container image
+        // Alpha Release - matches alpha.yml (*-alpha tag only)
+        stage('Release: Alpha') {
+            agent { label 'amd64' }
+            when {
+                expression { env.BUILD_TYPE == 'alpha' }
+            }
+            steps {
+                sh '''
+                    echo "${VERSION}" > ${RELDIR}/version.txt
+
+                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
+                        [ -f "$f" ] || continue
+                        cp "$f" ${RELDIR}/
+                    done
+
+                    tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' \
+                        --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='binaries' --exclude='releases' \
+                        --exclude='*.tar.gz' \
+                        -czf ${RELDIR}/${PROJECT_NAME}-${VERSION}-source.tar.gz .
+                '''
+                // SBOM tooling lives in the build image - never install it on the agent
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                        -w /app \
+                        -e GOFLAGS=-buildvcs=false \
+                        casjaysdev/go:latest \
+                        cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
+                '''
+                sh '''
+                    cd ${RELDIR}
+                    set -- *
+                    sha256sum -- "$@" > sha256.txt
+                    sha512sum -- "$@" > sha512.txt
+                '''
+                sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
+                archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+            }
+            post {
+                always {
+                    sh 'rm -rf -- "${ARCHIVE_DIR}"'
+                }
+            }
+        }
+
+        // Devel Release - matches devel.yml (*-devel tag only)
         stage('Release: Devel') {
             agent { label 'amd64' }
             when {
@@ -44088,7 +45447,54 @@ pipeline {
             }
         }
 
-        // Docker - matches docker.yml (main, version tags and *-beta tags)
+        // Daily platform-binary release - matches daily.yml (main + scheduled), not the :devel container image
+        stage('Release: Daily') {
+            agent { label 'amd64' }
+            when {
+                expression { env.BUILD_TYPE == 'daily' }
+            }
+            steps {
+                sh '''
+                    echo "${VERSION}" > ${RELDIR}/version.txt
+
+                    for f in ${BINDIR}/${PROJECT_NAME}-*; do
+                        [ -f "$f" ] || continue
+                        cp "$f" ${RELDIR}/
+                    done
+
+                    tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' \
+                        --exclude='.claude/settings.local.json' --exclude='.claude/*.lock' --exclude='.claude/backups' --exclude='.claude/cache' --exclude='.claude/history.jsonl' --exclude='.cursor/settings.json' --exclude='.windsurf/settings.json' --exclude='CLAUDE.local.md' --exclude='./volumes' --exclude='binaries' --exclude='releases' \
+                        --exclude='*.tar.gz' \
+                        -czf ${RELDIR}/${PROJECT_NAME}-${VERSION}-source.tar.gz .
+                '''
+                // SBOM tooling lives in the build image - never install it on the agent
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -v ${PROJECT_TMP_DIR}:${PROJECT_TMP_DIR} \
+                        -w /app \
+                        -e GOFLAGS=-buildvcs=false \
+                        casjaysdev/go:latest \
+                        cyclonedx-gomod mod -json -output "${RELDIR}/${PROJECT_NAME}-${VERSION}-sbom.cdx.json"
+                '''
+                sh '''
+                    cd ${RELDIR}
+                    set -- *
+                    sha256sum -- "$@" > sha256.txt
+                    sha512sum -- "$@" > sha512.txt
+                '''
+                sh 'mkdir -p "${ARCHIVE_DIR}" && cp -a "${RELDIR}/." "${ARCHIVE_DIR}/"'
+                archiveArtifacts artifacts: "${ARCHIVE_DIR}/*", fingerprint: true
+            }
+            post {
+                always {
+                    sh 'rm -rf -- "${ARCHIVE_DIR}"'
+                }
+            }
+        }
+
+        // Docker - matches docker.yml (main and version tags)
         stage('Docker') {
             agent { label 'amd64' }
             when {
@@ -44109,7 +45515,15 @@ pipeline {
                         tags += " -t ${REGISTRY}:${yymm}"
                     } else if (env.BUILD_TYPE == 'beta') {
                         // *-beta tag - beta
+                        tags += " -t ${REGISTRY}:${VERSION}"
                         tags += " -t ${REGISTRY}:beta"
+                    } else if (env.BUILD_TYPE == 'alpha') {
+                        // *-alpha tag - alpha
+                        tags += " -t ${REGISTRY}:${VERSION}"
+                        tags += " -t ${REGISTRY}:alpha"
+                    } else if (env.BUILD_TYPE == 'devel') {
+                        // *-devel tag - devel
+                        tags += " -t ${REGISTRY}:${VERSION}"
                     }
                     // else: all other branches get only the {commit_id} tag
                     // above — :devel is built separately by the "Docker: Devel"
@@ -44329,8 +45743,10 @@ DOCS_URL = "https://${GIT_FQDN}/${PROJECT_ORG}/${INTERNAL_NAME}/tree/main/docs"
 |--------------|----------------|---------|
 | Stable | `release.yml` (tag push) | `BUILD_TYPE == 'release'` (tag) |
 | Beta | `beta.yml` (`*-beta` tag) | `BUILD_TYPE == 'beta'` (`*-beta` tag) |
-| Devel platform-binary release | `devel.yml` (schedule + main) | `BUILD_TYPE == 'devel'` (cron + main); no container image |
-| Docker | `docker.yml` (main, version and beta tags) | Docker stage (main and tags) |
+| Alpha | `alpha.yml` (`*-alpha` tag) | `BUILD_TYPE == 'alpha'` (`*-alpha` tag) |
+| Devel | `devel.yml` (`*-devel` tag) | `BUILD_TYPE == 'devel'` (`*-devel` tag) |
+| Daily platform-binary release | `daily.yml` (schedule + main) | `BUILD_TYPE == 'daily'` (cron + main); no container image |
+| Docker | `docker.yml` (main, version tags) | Docker stage (main and tags) |
 | Docker `:devel` image | `docker.yml` `build-devel` job (`main` + daily schedule) | "Docker: Devel" stage (`main` + both 3am and 4am global cron runs) |
 
 ---
@@ -44350,7 +45766,9 @@ Before proceeding, confirm you understand:
 |---------|----------------|---------------|-----------|---------|
 | Stable release | `release.yml` | `release.yml` | `rules: tag` | `BUILD_TYPE == 'release'` |
 | Beta release | `beta.yml` | `beta.yml` | `rules: if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-beta$/` | `BUILD_TYPE == 'beta'` |
-| Devel platform-binary release | `devel.yml` | `devel.yml` | `rules: schedule` | `BUILD_TYPE == 'devel'` (no container image) |
+| Alpha release | `alpha.yml` | `alpha.yml` | `rules: if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-alpha$/` | `BUILD_TYPE == 'alpha'` |
+| Devel release | `devel.yml` | `devel.yml` | `rules: if: $CI_COMMIT_TAG =~ /^(\d{14}|[vV]?\d+\.\d+\.\d+)-devel$/` | `BUILD_TYPE == 'devel'` |
+| Daily platform-binary release | `daily.yml` | `daily.yml` | `rules: schedule` | `BUILD_TYPE == 'daily'` (no container image) |
 | Docker images | `docker.yml` | `docker.yml` | `docker:build` | Docker stage |
 | Docker `:devel` image | `docker.yml` `build-devel` job | `docker.yml` `build-devel` job | `docker:devel` | "Docker: Devel" stage |
 | Self-hosted | No | Yes | Yes | Yes |
@@ -51728,9 +53146,9 @@ userAgent := fmt.Sprintf("%s-cli/%s", projectName, version)
 
 ## CLI Version Comparison
 
-CLI versions are compared by their declared format, never as arbitrary strings. Stable releases use SemVer precedence. Beta versions use their validated order: `YYYYMMDDHHMMSS-beta` by timestamp, `MAJOR.MINOR.PATCH-beta` by SemVer precedence of the version before `-beta` (the two beta forms are different formats, so they are incomparable). Devel versions are short commit IDs and have no chronological ordering: a devel CLI matches only the same commit ID; any different ID is out of date relative to the CLI artifact currently published by the server. Versions in different formats are incomparable and require the CLI to update to the currently published artifact before it makes further requests.
+CLI versions are compared by their declared format, never as arbitrary strings. Stable releases use SemVer precedence. Beta, alpha and devel versions use their validated order: `YYYYMMDDHHMMSS-{channel}` by timestamp, `MAJOR.MINOR.PATCH-{channel}` by SemVer precedence of the version before the suffix (the two forms, and different channels, are different formats, so they are incomparable). Daily versions are short commit IDs and have no chronological ordering: a daily CLI matches only the same commit ID; any different ID is out of date relative to the CLI artifact currently published by the server. Versions in different formats are incomparable and require the CLI to update to the currently published artifact before it makes further requests.
 
-`update.min_version.cli` must use the same format as the CLI artifact currently published in `cli_versions`: SemVer for stable, timestamp form for beta, or an exact short commit ID for devel. Stable and beta minimums use their channel's ordering. A devel minimum is exact-match only. A malformed value or a format mismatch is invalid configuration: omit `cli_min_version` from autodiscover, log one warning, and do not enforce the invalid value. The minimum is never inferred from the server's own version.
+`update.min_version.cli` must use the same format as the CLI artifact currently published in `cli_versions`: SemVer for stable, the matching pre-release form for beta, alpha and devel, or an exact short commit ID for daily. Stable, beta, alpha and devel minimums use their channel's ordering. A daily minimum is exact-match only. A malformed value or a format mismatch is invalid configuration: omit `cli_min_version` from autodiscover, log one warning, and do not enforce the invalid value. The minimum is never inferred from the server's own version.
 
 ## CLI Auto-Update (Same Pattern as Server Self-Update)
 
@@ -51739,7 +53157,7 @@ CLI versions are compared by their declared format, never as arbitrary strings. 
 | Step | Action |
 |------|--------|
 | 1. Discover | CLI's `/api/autodiscover` response includes `cli_versions: { "linux-amd64": {"version": "1.2.3", "sha256": "..."}, ... }` and `cli_min_version` (the value of `update.min_version.cli`; omitted or empty means no minimum is enforced). CLI checks on every start (it's short-lived; no separate poll loop needed) and additionally on `{project_name}-cli --update check`. |
-| 2. Decide | Compare using "CLI Version Comparison": older stable SemVer or beta timestamp, a different devel commit ID, or any format mismatch means the published artifact is required. Prompt the user (interactive) OR auto-update silently (when `update.auto_install: true` AND the run is non-interactive; `update.auto_install` is the consent and nothing earlier is required). If the CLI does not meet valid `cli_min_version` under the same comparator, refuse further requests until updated and print "this CLI is too old; the server requires {min_version} — run '{project_name}-cli --update yes' to upgrade." |
+| 2. Decide | Compare using "CLI Version Comparison": older stable SemVer or pre-release version, a different daily commit ID, or any format mismatch means the published artifact is required. Prompt the user (interactive) OR auto-update silently (when `update.auto_install: true` AND the run is non-interactive; `update.auto_install` is the consent and nothing earlier is required). If the CLI does not meet valid `cli_min_version` under the same comparator, refuse further requests until updated and print "this CLI is too old; the server requires {min_version} — run '{project_name}-cli --update yes' to upgrade." |
 | 3. Download | Fetch `/api/{api_version}/cli/binaries/{filename}` (`{filename}` is `{project_name}-cli-{os}-{arch}[.exe]`) over HTTPS. Save to a tmp path (`${TMPDIR:-$HOME/.local/tmp}/{project_org}/{internal_name}/runs/{run-id}/cli.update.tmp` per the spec's tmp-dir rules). Before the replacement, the verified file is copied into the installed binary's OWN directory as `.{binary}.new` (mode of the installed binary, flushed to disk), because the staging directory and the installed executable can be on different filesystems and `rename` across them fails with `EXDEV`: `replaceBinary` always renames a file that is in the same directory as the target, which is atomic. If the copy fails (no space, no permission) the update stops with the old binary intact and one error. |
 | 4. Verify SHA-256 | Same `verifyChecksum()` from PART 22 — match against the `sha256` from autodiscover. Mismatch → delete temp, abort with stderr error. |
 | 5. Atomic swap | Same platform-specific `replaceBinary()` from PART 22. The CLI is user-installed (typically `/usr/local/bin/` or `~/bin/`) — if the user lacks write permission to the install path, CLI prints "you do not have permission to update {binary_path}; ask your admin or move the binary to a writable path" and exits cleanly. |
@@ -55615,7 +57033,7 @@ make docker
 - [ ] `--update check` - Check for updates
 - [ ] `--update yes` - Perform update
 - [ ] `--update branch {name}` - Switch branch
-- [ ] Update channels: stable, beta, devel
+- [ ] Update channels: stable, beta, alpha, devel, daily
 - [ ] An update whose new binary does not reach readiness within 60 seconds is rolled back automatically from `.previous` on the next elevated start
 - [ ] Update notifications via `contact.admin` channel
 
@@ -55657,12 +57075,14 @@ make docker
 - [ ] Volume mounts for config/data
 
 **PART 27: CI/CD Workflows**
-- [ ] The previous stable tag is found for every stable form (`1.2.3`, `v1.2.3`, `V1.2.3`) with beta tags excluded
-- [ ] GitLab schedules carry `SCHEDULE_TARGET` (`binary` for the devel binary run, `image` for the devel image run) and each job's schedule rule checks it
+- [ ] The previous stable tag is found for every stable form (`1.2.3`, `v1.2.3`, `V1.2.3`) with beta, alpha and devel tags excluded
+- [ ] GitLab schedules carry `SCHEDULE_TARGET` (`binary` for the daily binary run, `image` for the devel image run) and each job's schedule rule checks it
 - [ ] release.yml - Stable releases
 - [ ] beta.yml - Beta releases
+- [ ] alpha.yml - Alpha releases
+- [ ] devel.yml - Devel releases
 - [ ] licenses.yml - License check (recommended, not required)
-- [ ] devel.yml - Nightly rolling platform-binary release (not the :devel container image)
+- [ ] daily.yml - Nightly rolling platform-binary release (not the :devel container image)
 - [ ] docker.yml - Docker image builds
 - [ ] All 8 platform builds
 - [ ] Automated testing in CI
@@ -56133,7 +57553,9 @@ make docker
 
 - [ ] `release.yml` - Stable releases (tag trigger)
 - [ ] `beta.yml` - Beta releases (`*-beta` tag trigger)
-- [ ] `devel.yml` - Nightly rolling platform-binary release (cron + push; not the :devel container image)
+- [ ] `alpha.yml` - Alpha releases (`*-alpha` tag trigger)
+- [ ] `devel.yml` - Devel releases (`*-devel` tag trigger)
+- [ ] `daily.yml` - Nightly rolling platform-binary release (cron + push; not the :devel container image)
 - [ ] `docker.yml` - Docker image builds
 - [ ] `docs.yml` - MkDocs build and GitHub Pages deploy (GitHub only; the deploy job is gated by the `DOCS_PAGES` repository variable, PART 30)
 
@@ -56731,7 +58153,9 @@ When bootstrapping a new project from this specification:
    # CI/CD
    touch .github/workflows/release.yml
    touch .github/workflows/beta.yml
+   touch .github/workflows/alpha.yml
    touch .github/workflows/devel.yml
+   touch .github/workflows/daily.yml
    touch .github/workflows/docker.yml
    ```
 
